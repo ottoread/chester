@@ -292,6 +292,7 @@ BISHOP_PAIR: int = pack(30, 45)
 ROOK_OPEN_FILE: int = pack(22, 12)
 ROOK_SEMI_OPEN_FILE: int = pack(10, 8)
 ROOK_SEVENTH: int = pack(22, 36)
+CASTLED_KING: int = 24
 TEMPO: int = 14
 
 RANK_7_WHITE: int = 0x00FF000000000000
@@ -417,6 +418,28 @@ def tt_store(key: int, entry: TTEntry) -> None:
     if len(TT) > TT_GENERATION_LIMIT:
         TT_OLD = TT
         TT = {}
+
+
+def is_search_draw(board: chess.Board, key: int, ply: int) -> bool:
+    """Return whether this non-root search position is an automatic draw.
+
+    A quiescence leaf still belongs to the current variation, so it must use the
+    same fifty-move and repetition logic as the full-width search.
+    """
+    if ply == 0:
+        return False
+    halfmove = board.halfmove_clock
+    if halfmove >= 100:
+        return True
+    if halfmove < 4:
+        return False
+    i = ply - 4
+    oldest = ply - halfmove
+    while i >= 0 and i >= oldest:
+        if PATH_KEYS[i] == key:
+            return True
+        i -= 2
+    return key in GAME_HISTORY
 
 
 # ---------------------------------------------------------------------------
@@ -590,7 +613,8 @@ def evaluate(board: chess.Board) -> int:
     if bb_ & (bb_ - 1):
         total -= BISHOP_PAIR
 
-    wr = board.rooks & wo
+    w_rooks = board.rooks & wo
+    wr = w_rooks
     if wr & RANK_7_WHITE:
         total += ROOK_SEVENTH
     while wr:
@@ -599,7 +623,8 @@ def evaluate(board: chess.Board) -> int:
         f_mask = FILE_MASKS[sq & 7]
         if not (w_pawns & f_mask):
             total += ROOK_OPEN_FILE if not (b_pawns & f_mask) else ROOK_SEMI_OPEN_FILE
-    br = board.rooks & bo
+    b_rooks = board.rooks & bo
+    br = b_rooks
     if br & RANK_2_BLACK:
         total -= ROOK_SEVENTH
     while br:
@@ -616,8 +641,14 @@ def evaluate(board: chess.Board) -> int:
         b_king = (board.kings & bo).bit_length() - 1
         if w_king >= 0:
             mg += king_shield(w_pawns, w_king, w_king >> 3 <= 1, 8)
+            w_castle_rooks = (1 << chess.D1) | (1 << chess.F1)
+            if w_king in (chess.C1, chess.G1) and w_rooks & w_castle_rooks:
+                mg += CASTLED_KING
         if b_king >= 0:
             mg -= king_shield(b_pawns, b_king, b_king >> 3 >= 6, 48)
+            b_castle_rooks = (1 << chess.D8) | (1 << chess.F8)
+            if b_king in (chess.C8, chess.G8) and b_rooks & b_castle_rooks:
+                mg -= CASTLED_KING
 
     # Mop-up: when the defender has no pawns and is a rook or more behind, reward pushing
     # the defending king to the edge and bringing our king close, so mates get found.
@@ -770,6 +801,11 @@ def qsearch(board: chess.Board, alpha: int, beta: int, ply: int) -> int:
     if ply >= MAX_PLY:
         return evaluate(board)
 
+    key = hash(board._transposition_key())
+    PATH_KEYS[ply] = key
+    if is_search_draw(board, key, ply):
+        return DRAW_SCORE
+
     if TABLEBASE is not None and (board.occupied).bit_count() <= 4 and not board.is_check():
         wdl = TABLEBASE.get_wdl(board)
         if wdl is not None:
@@ -784,7 +820,6 @@ def qsearch(board: chess.Board, alpha: int, beta: int, ply: int) -> int:
             else:
                 return -5000
 
-    key = hash(board._transposition_key())
     entry = tt_probe(key)
     tt_move: Move | None = None
     tt_eval: int | None = None
@@ -917,19 +952,10 @@ def negamax(
     key = hash(board._transposition_key())
     PATH_KEYS[ply] = key
 
+    if is_search_draw(board, key, ply):
+        return DRAW_SCORE
+
     if ply > 0:
-        halfmove = board.halfmove_clock
-        if halfmove >= 100:
-            return DRAW_SCORE
-        if halfmove >= 4:
-            i = ply - 4
-            oldest = ply - halfmove
-            while i >= 0 and i >= oldest:
-                if PATH_KEYS[i] == key:
-                    return DRAW_SCORE
-                i -= 2
-            if key in GAME_HISTORY:
-                return DRAW_SCORE
 
         # Mate distance pruning
         if alpha < -MATE + ply:
