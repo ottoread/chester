@@ -1674,12 +1674,16 @@ def negamax(
                         reduction -= 1
                     if board.is_check():
                         reduction -= 1
+                        
+                    # NEW: Scale reduction by history score
+                    history_score = hist[(move.from_square << 6) | move.to_square]
+                    if history_score > 4000:     # Move has a great track record
+                        reduction -= 1
+                    elif history_score < -4000:  # Move usually fails
+                        reduction += 1
+                        
                 elif stage == STAGE_BAD_CAPTURE:
                     reduction = 1
-                if reduction > new_depth - 1:
-                    reduction = new_depth - 1
-                if reduction < 0:
-                    reduction = 0
             score = -negamax(board, new_depth - reduction, -alpha - 1, -alpha, ply + 1, False, True)
             if reduction > 0 and score > alpha and not aborted:
                 score = -negamax(board, new_depth, -alpha - 1, -alpha, ply + 1, False, True)
@@ -1880,9 +1884,14 @@ def stop_pondering() -> None:
     stop_flag = False
 
 
-def start_pondering(board: chess.Board) -> None:
+def start_pondering(board: chess.Board, expected_reply: Move | None = None) -> None:
     global ponder_thread
     ponder_board = board.copy()
+    
+    # NEW: Push the predicted opponent move before pondering
+    if expected_reply is not None and ponder_board.is_legal(expected_reply):
+        ponder_board.push(expected_reply)
+        
     ponder_thread = threading.Thread(target=ponder, args=(ponder_board,), daemon=True)
     ponder_thread.start()
 
@@ -1933,4 +1942,13 @@ def get_move(fen: str, time_left_ms: int) -> str:
 
     board.push(best)
     GAME_HISTORY.add(hash(board._transposition_key()))
+    
+    # NEW: Extract the expected reply from the TT
+    expected_reply = None
+    entry = tt_probe(hash(board._transposition_key()))
+    if entry is not None:
+        expected_reply = entry[3] # TT move is index 3
+        
+    start_pondering(board, expected_reply)
+    
     return best.uci()
