@@ -37,9 +37,28 @@ import threading
 import time
 from array import array
 from collections.abc import Iterator
+from pathlib import Path
 
 import chess
+import chess.syzygy
 from chess import Move
+
+# ---------------------------------------------------------------------------
+# Tablebase initialization (loaded during import budget)
+# ---------------------------------------------------------------------------
+
+TABLEBASE: chess.syzygy.Tablebase | None = None
+try:
+    _tb_dir = Path(__file__).resolve().parent / "syzygy"
+    if _tb_dir.is_dir():
+        TABLEBASE = chess.syzygy.open_tablebase(str(_tb_dir))
+    else:
+        _alt_dir = Path("syzygy")
+        if _alt_dir.is_dir():
+            TABLEBASE = chess.syzygy.open_tablebase(str(_alt_dir))
+except Exception as _tb_exc:
+    print(f"syzygy load notice: {_tb_exc}")
+    TABLEBASE = None
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -392,7 +411,9 @@ def tt_probe(key: int) -> TTEntry | None:
 def tt_store(key: int, entry: TTEntry) -> None:
     """Store an entry, rolling the generations over when the table is full."""
     global TT, TT_OLD
-    TT[key] = entry
+    old = TT.get(key)
+    if old is None or entry[0] >= old[0] or entry[2] == FLAG_EXACT:
+        TT[key] = entry
     if len(TT) > TT_GENERATION_LIMIT:
         TT_OLD = TT
         TT = {}
@@ -665,7 +686,7 @@ def ordered_moves(
         yield tt_move, board.is_capture(tt_move), STAGE_TT, 0
 
     good: list[tuple[int, Move]] = []
-    bad: list[tuple[int, Move]] = []
+    dubious: list[Move] = []
     for move in board.generate_legal_captures():
         if move == tt_move:
             continue
@@ -676,11 +697,7 @@ def ordered_moves(
         if v_val >= a_val or move.promotion == chess.QUEEN:
             good.append((capture_score(board, move), move))
         else:
-            gain = see(board, move)
-            if gain >= 0:
-                good.append((capture_score(board, move), move))
-            else:
-                bad.append((gain, move))
+            dubious.append(move)
     good.sort(key=lambda t: t[0], reverse=True)
     for _, move in good:
         yield move, True, STAGE_GOOD_CAPTURE, 0
@@ -714,9 +731,14 @@ def ordered_moves(
     for _, move in quiets:
         yield move, False, STAGE_QUIET, 0
 
-    bad.sort(key=lambda t: t[0], reverse=True)
-    for gain, move in bad:
-        yield move, True, STAGE_BAD_CAPTURE, gain
+    if dubious:
+        bad: list[tuple[int, Move]] = []
+        for move in dubious:
+            gain = see(board, move)
+            bad.append((gain, move))
+        bad.sort(key=lambda t: t[0], reverse=True)
+        for gain, move in bad:
+            yield move, True, STAGE_BAD_CAPTURE, gain
 
 
 def update_history(
@@ -747,6 +769,20 @@ def qsearch(board: chess.Board, alpha: int, beta: int, ply: int) -> int:
         return 0
     if ply >= MAX_PLY:
         return evaluate(board)
+
+    if TABLEBASE is not None and (board.occupied).bit_count() <= 4 and not board.is_check():
+        wdl = TABLEBASE.get_wdl(board)
+        if wdl is not None:
+            if wdl == 2:
+                return MATE - 100 - ply
+            elif wdl == -2:
+                return -MATE + 100 + ply
+            elif wdl == 0:
+                return DRAW_SCORE
+            elif wdl > 0:
+                return 5000
+            else:
+                return -5000
 
     key = hash(board._transposition_key())
     entry = tt_probe(key)
@@ -863,6 +899,20 @@ def negamax(
         depth += 1
     if depth <= 0:
         return qsearch(board, alpha, beta, ply)
+
+    if ply > 0 and TABLEBASE is not None and (board.occupied).bit_count() <= 4 and not in_check:
+        wdl = TABLEBASE.get_wdl(board)
+        if wdl is not None:
+            if wdl == 2:
+                return MATE - 100 - ply
+            elif wdl == -2:
+                return -MATE + 100 + ply
+            elif wdl == 0:
+                return DRAW_SCORE
+            elif wdl > 0:
+                return 5000
+            else:
+                return -5000
 
     key = hash(board._transposition_key())
     PATH_KEYS[ply] = key
@@ -1211,6 +1261,63 @@ def start_pondering(board: chess.Board) -> None:
     ponder_thread.start()
 
 
+def get_tablebase_move(board: chess.Board) -> Move | None:
+    """Return the theoretically optimal move from Syzygy tablebases, or None."""
+    if TABLEBASE is None or (board.occupied).bit_count() > 4:
+        return None
+    root_wdl = TABLEBASE.get_wdl(board)
+    if root_wdl is None:
+        return None
+    root_dtz = TABLEBASE.get_dtz(board)
+    if root_dtz is None:
+        return None
+
+    best_move: Move | None = None
+    best_rank: tuple[int, int, int] | None = None
+
+    for move in board.legal_moves:
+        board.push(move)
+        if board.is_checkmate():
+            board.pop()
+            return move
+
+        key = hash(board._transposition_key())
+        is_drawn = (
+            board.is_stalemate()
+            or board.is_insufficient_material()
+            or (root_wdl > 0 and key in GAME_HISTORY)
+        )
+        if is_drawn:
+            opp_wdl: int | None = 0
+            opp_dtz: int | None = 0
+        else:
+            opp_wdl = TABLEBASE.get_wdl(board)
+            opp_dtz = TABLEBASE.get_dtz(board)
+        board.pop()
+
+        if opp_wdl is None or opp_dtz is None:
+            continue
+
+        my_wdl = -opp_wdl
+        is_zeroing = (
+            board.is_capture(move)
+            or board.piece_type_at(move.from_square) == chess.PAWN
+        )
+
+        if my_wdl > 0:
+            rank = (my_wdl, 1 if is_zeroing else 0, opp_dtz)
+        elif my_wdl == 0:
+            rank = (0, 0, 0)
+        else:
+            rank = (my_wdl, 0, opp_dtz)
+
+        if best_rank is None or rank > best_rank:
+            best_rank = rank
+            best_move = move
+
+    return best_move
+
+
 def fallback_move(board: chess.Board) -> Move:
     """A legal move to play if the search ever fails: prefer captures, then anything."""
     captures = list(board.generate_legal_captures())
@@ -1240,20 +1347,24 @@ def get_move(fen: str, time_left_ms: int) -> str:
     if len(legal) == 1:
         best = legal[0]
     else:
-        soft, hard = time_budget(board, time_left_ms)
-        hard_stop_time = start + hard
-        aborted = False
-        nodes = 0
-        for k in killers:
-            k[0] = None
-            k[1] = None
-        try:
-            best = iterative_deepening(board, start + soft, MAX_PLY - 1, True)
-        except Exception as exc:  # never lose a game to a crash
-            print(f"search error: {exc!r}")
-            best = fallback_move(board)
-        if best not in legal:
-            best = fallback_move(board)
+        tb_move = get_tablebase_move(board)
+        if tb_move is not None:
+            best = tb_move
+        else:
+            soft, hard = time_budget(board, time_left_ms)
+            hard_stop_time = start + hard
+            aborted = False
+            nodes = 0
+            for k in killers:
+                k[0] = None
+                k[1] = None
+            try:
+                best = iterative_deepening(board, start + soft, MAX_PLY - 1, True)
+            except Exception as exc:  # never lose a game to a crash
+                print(f"search error: {exc!r}")
+                best = fallback_move(board)
+            if best not in legal:
+                best = fallback_move(board)
 
     board.push(best)
     GAME_HISTORY.add(hash(board._transposition_key()))

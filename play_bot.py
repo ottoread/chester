@@ -83,7 +83,7 @@ def main() -> None:
     game.headers["Event"] = "Engine vs Chess.com Bot"
     game.headers["White"] = "Our AI Engine" if engine_color == chess.WHITE else "Chess.com Bot"
     game.headers["Black"] = "Chess.com Bot" if engine_color == chess.WHITE else "Our AI Engine"
-    node = game
+    node: chess.pgn.GameNode = game
 
     print("\nStarting game! Board state:")
     print(format_board(board))
@@ -112,6 +112,7 @@ def main() -> None:
             while True:
                 user_input = input(f"\nEnter {bot_color_name}'s move on Chess.com: ").strip()
                 if user_input.lower() == "quit":
+                    agent.stop_pondering()
                     print("Game ended by user.")
                     sys.exit(0)
                 if user_input.lower() == "fen":
@@ -119,18 +120,26 @@ def main() -> None:
                     continue
                 if user_input.lower() == "undo":
                     if len(board.move_stack) >= 2:
+                        agent.stop_pondering()
                         board.pop()
                         board.pop()
+                        if hasattr(agent, "GAME_HISTORY"):
+                            agent.GAME_HISTORY.clear()
+                            temp_b = chess.Board()
+                            agent.GAME_HISTORY.add(hash(temp_b._transposition_key()))
+                            for m in board.move_stack:
+                                temp_b.push(m)
+                                agent.GAME_HISTORY.add(hash(temp_b._transposition_key()))
                         print("Undid 1 full turn (both engine and bot moves).")
                         print(format_board(board))
                     else:
                         print("Cannot undo at the start of the game.")
                     continue
 
-                move = parse_player_move(board, user_input)
-                if move is not None:
-                    node = node.add_variation(move)
-                    board.push(move)
+                parsed_move = parse_player_move(board, user_input)
+                if parsed_move is not None:
+                    node = node.add_variation(parsed_move)
+                    board.push(parsed_move)
                     print(format_board(board))
                     break
                 else:

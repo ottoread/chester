@@ -11,6 +11,7 @@ Place this window side-by-side with your Chess.com browser window:
 - Zero typing or chess notation required!
 """
 
+import contextlib
 import sys
 import time
 from typing import override
@@ -34,6 +35,27 @@ from PySide6.QtWidgets import (
 import agent
 
 BOARD_PIXELS = 512
+
+
+def reset_engine_state() -> None:
+    """Clear all module-level persistent state between games."""
+    agent.stop_pondering()
+    if hasattr(agent, "GAME_HISTORY"):
+        agent.GAME_HISTORY.clear()
+    if hasattr(agent, "TT"):
+        agent.TT.clear()
+    if hasattr(agent, "TT_OLD"):
+        agent.TT_OLD.clear()
+    if hasattr(agent, "killers"):
+        for k in agent.killers:
+            k[0] = None
+            k[1] = None
+    if hasattr(agent, "history"):
+        agent.history[0] = [0] * 4096
+        agent.history[1] = [0] * 4096
+    if hasattr(agent, "counter_moves"):
+        agent.counter_moves[0] = [None] * 4096
+        agent.counter_moves[1] = [None] * 4096
 
 
 class EngineWorker(QThread):
@@ -92,6 +114,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
+        reset_engine_state()
         self.setWindowTitle("AI Chessathon - Visual Relay for Chess.com")
         self.setFixedSize(BOARD_PIXELS + 40, BOARD_PIXELS + 230)
 
@@ -291,13 +314,34 @@ class MainWindow(QMainWindow):
         self.board_widget.orientation = not self.board_widget.orientation
         self._refresh_board()
 
+    def _cancel_worker(self) -> None:
+        if self.worker is not None and self.worker.isRunning():
+            with contextlib.suppress(RuntimeError, TypeError):
+                self.worker.move_ready.disconnect()
+            agent.stop_flag = True
+            self.worker.wait(1000)
+            if self.worker.isRunning():
+                self.worker.terminate()
+                self.worker.wait(500)
+            self.worker = None
+        agent.stop_flag = False
+        agent.stop_pondering()
+
     def _on_undo(self) -> None:
+        self._cancel_worker()
         if len(self.board.move_stack) >= 2:
             self.board.pop()
             self.board.pop()
             self.last_engine_move = None
             self.selected_square = None
             self._refresh_board()
+            if hasattr(agent, "GAME_HISTORY"):
+                agent.GAME_HISTORY.clear()
+                temp_b = chess.Board()
+                agent.GAME_HISTORY.add(hash(temp_b._transposition_key()))
+                for m in self.board.move_stack:
+                    temp_b.push(m)
+                    agent.GAME_HISTORY.add(hash(temp_b._transposition_key()))
             self.banner.setText("Undid 1 full turn (your move & engine move)")
             self.banner.setStyleSheet(
                 "background-color: #27272a; color: #facc15; border-radius: 8px; padding: 10px;"
@@ -305,12 +349,13 @@ class MainWindow(QMainWindow):
 
     @override
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.worker is not None and self.worker.isRunning():
-            self.worker.terminate()
-            self.worker.wait(500)
+        self._cancel_worker()
+        agent.stop_pondering()
         event.accept()
 
     def _on_reset(self) -> None:
+        self._cancel_worker()
+        reset_engine_state()
         self.board.reset()
         self.selected_square = None
         self.last_engine_move = None
