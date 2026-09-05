@@ -40,7 +40,18 @@ try:
 except Exception as _exc:  # the numba engine is optional: fall back to the python engine
     print(f"numba engine unavailable, using fallback: {_exc!r}", flush=True)
 
-INCREMENT_MS = 500.0
+# The platform increment is fixed at 500 ms; local arenas at other controls set this
+# variable so time management sees the truth.
+
+
+def _env_ms(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+INCREMENT_MS = _env_ms("CHESSATHON_INCREMENT_MS", 500.0)
 MAX_DEPTH = 64
 
 # ---------------------------------------------------------------------------
@@ -106,7 +117,7 @@ def promote(move: int, n_root: int) -> None:
             return
 
 
-def iterative_deepening(soft_seconds: float, verbose: bool) -> int:
+def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = True) -> int:
     """Deepen until the soft budget says another iteration will not fit, or stop is set."""
     start = time.perf_counter()
     n_root = int(search.legal_root_moves(POS, MB, MOVES, ROOT_MOVES))
@@ -170,8 +181,8 @@ def iterative_deepening(soft_seconds: float, verbose: bool) -> int:
         budget = soft_seconds
         if stable >= 3:
             budget *= 0.75
-        elif stable == 0 and depth >= 5:
-            budget *= 1.4
+        elif stable == 0 and depth >= 5 and may_extend:
+            budget *= 1.2
         if elapsed >= 0.6 * budget:
             break
     return best_move
@@ -185,12 +196,18 @@ def iterative_deepening(soft_seconds: float, verbose: bool) -> int:
 def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]:
     """Return (soft, hard) budgets in seconds."""
     non_pawn = (board.occupied & ~board.pawns & ~board.kings).bit_count()
-    moves_to_go = max(14, 10 + non_pawn)
-    soft = time_left_ms / moves_to_go + min(0.8 * INCREMENT_MS, 0.1 * time_left_ms)
-    soft = min(soft, time_left_ms * 0.25)
-    fraction = 0.4 if time_left_ms > 5000 else 0.25
-    hard = min(2.5 * soft, time_left_ms * fraction, time_left_ms - 150.0)
-    hard = max(hard, 30.0)
+    # Spend evenly: about a thirtieth of the clock per move on a full board, a little
+    # more once pieces come off, and never more than a fifth of what is left.
+    moves_to_go = max(24, 18 + non_pawn)
+    soft = time_left_ms / moves_to_go + min(0.7 * INCREMENT_MS, 0.1 * time_left_ms)
+    soft = min(soft, time_left_ms * 0.2)
+    fraction = 0.3 if time_left_ms > 10000 else 0.2
+    hard = min(2.0 * soft, time_left_ms * fraction, time_left_ms - 150.0)
+    if time_left_ms < 2000:
+        # Emergency: the increment refills faster than this spends, so the clock recovers.
+        hard = min(hard, time_left_ms * 0.15)
+        soft = min(soft, hard * 0.5)
+    hard = max(hard, 20.0)
     soft = min(soft, hard)
     return soft / 1000.0, hard / 1000.0
 
@@ -311,6 +328,7 @@ def numba_move(fen: str, time_left_ms: int) -> str:
 
     best: chess.Move | None = None
     search_ms = 0.0
+    last_score = 0
     best = legal[0] if len(legal) == 1 else tablebase_move(board)
     if best is None:
         soft, hard = time_budget(board, time_left_ms)
@@ -320,8 +338,9 @@ def numba_move(fen: str, time_left_ms: int) -> str:
         timer.start()
         try:
             with search_lock:
-                move_int = iterative_deepening(soft, True)
+                move_int = iterative_deepening(soft, True, time_left_ms > 30_000)
             search_ms = (time.perf_counter() - start) * 1000
+            last_score = int(CTRL[search.C_ROOT_SCORE])
             if move_int:
                 candidate = chess.Move.from_uci(core.move_to_uci(move_int))
                 if candidate in legal:
@@ -345,7 +364,10 @@ def numba_move(fen: str, time_left_ms: int) -> str:
         if not board.is_game_over():
             start_pondering()
     elapsed = (time.perf_counter() - start) * 1000
-    print(f"played {best.uci()} in {elapsed:.0f}ms (search {search_ms:.0f}ms)", flush=True)
+    print(
+        f"played {best.uci()} score {last_score} in {elapsed:.0f}ms (search {search_ms:.0f}ms)",
+        flush=True,
+    )
     return best.uci()
 
 

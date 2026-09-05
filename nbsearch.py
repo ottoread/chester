@@ -115,6 +115,11 @@ MOB_EG = np.array([0, 4, 5, 4, 2, 0], dtype=np.int64)
 MOB_TYPICAL = np.array([0, 4, 6, 7, 13, 0], dtype=np.int64)
 ATTACK_UNITS = np.array([0, 2, 2, 3, 5, 0], dtype=np.int64)
 MOP_UP_MATERIAL = 400
+# Enemy pawn advancing on the king's files, indexed by rank distance to the king.
+STORM_PENALTY = np.array([0, 25, 30, 18, 8], dtype=np.int64)
+PASSER_KING_ENEMY = 5  # endgame weight per square of enemy king distance to the front square
+PASSER_KING_OWN = 2
+ROOK_BEHIND_PASSER = 15
 
 FILE_MASK = np.array([i64(FILE_A << f) for f in range(8)], dtype=np.int64)
 ADJ_FILES = np.zeros(8, dtype=np.int64)
@@ -190,6 +195,11 @@ def king_shield(pawns: int, king_sq: int, shield_rank: int) -> int:
     return penalty
 
 
+@njit("int64(int64, int64)", cache=False, nogil=True)
+def king_dist(a: int, b: int) -> int:
+    return max(abs((a & 7) - (b & 7)), abs((a >> 3) - (b >> 3)))
+
+
 @njit("int64(int64[:, ::1], int8[:, ::1], int64)", cache=False, nogil=True)
 def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int) -> int:
     """Static evaluation from the side to move's point of view, in centipawns."""
@@ -203,12 +213,15 @@ def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int) -> int:
     occ = pos[ply, P_OCC]
 
     # Pawn structure
+    w_passers = 0
+    b_passers = 0
     p = wp
     while p:
         sq = lsb(p)
         p &= p - 1
         f = sq & 7
         if (PASSED_MASK[0, sq] & bp) == 0:
+            w_passers |= bit(sq)
             r = sq >> 3
             mg += PASSED_MG[r]
             eg += PASSED_EG[r]
@@ -224,6 +237,7 @@ def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int) -> int:
         p &= p - 1
         f = sq & 7
         if (PASSED_MASK[1, sq] & wp) == 0:
+            b_passers |= bit(sq)
             r = 7 - (sq >> 3)
             mg -= PASSED_MG[r]
             eg -= PASSED_EG[r]
@@ -294,6 +308,8 @@ def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int) -> int:
     bk = lsb(pos[ply, 11])
     w_zone = KING_ATT[wk] | bit(wk)
     b_zone = KING_ATT[bk] | bit(bk)
+    w_att = w_pawn_att | KING_ATT[wk]
+    b_att = b_pawn_att | KING_ATT[bk]
     w_units = 0
     b_units = 0
     for pt in range(1, 5):
@@ -309,6 +325,7 @@ def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int) -> int:
                 att = rook_attacks(sq, occ)
             else:
                 att = bishop_attacks(sq, occ) | rook_attacks(sq, occ)
+            w_att |= att
             m = popcount(att & w_area) - MOB_TYPICAL[pt]
             mg += MOB_MG[pt] * m
             eg += MOB_EG[pt] * m
@@ -325,6 +342,7 @@ def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int) -> int:
                 att = rook_attacks(sq, occ)
             else:
                 att = bishop_attacks(sq, occ) | rook_attacks(sq, occ)
+            b_att |= att
             m = popcount(att & b_area) - MOB_TYPICAL[pt]
             mg -= MOB_MG[pt] * m
             eg -= MOB_EG[pt] * m
@@ -347,6 +365,45 @@ def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int) -> int:
         if pos[ply, 4] != 0:
             u = min(b_units, 40)
             mg += (u * u) // 6
+
+    # Passed pawns in the endgame: king proximity, a blocked or unsafe front square,
+    # and a rook behind the pawn.
+    p = w_passers
+    while p:
+        sq = lsb(p)
+        p &= p - 1
+        r = sq >> 3
+        if r >= 2:
+            front = sq + 8
+            weight = r - 1
+            eg += weight * (
+                PASSER_KING_ENEMY * king_dist(bk, front) - PASSER_KING_OWN * king_dist(wk, front)
+            )
+            fb = bit(front)
+            if fb & bo:
+                eg -= PASSED_EG[r] // 2
+            elif (fb & b_att) and not (fb & w_att):
+                eg -= PASSED_EG[r] // 3
+            if pos[ply, 3] & FILE_MASK[sq & 7] & (bit(sq) - 1):
+                eg += ROOK_BEHIND_PASSER
+    p = b_passers
+    while p:
+        sq = lsb(p)
+        p &= p - 1
+        r = 7 - (sq >> 3)
+        if r >= 2:
+            front = sq - 8
+            weight = r - 1
+            eg -= weight * (
+                PASSER_KING_ENEMY * king_dist(wk, front) - PASSER_KING_OWN * king_dist(bk, front)
+            )
+            fb = bit(front)
+            if fb & wo:
+                eg += PASSED_EG[r] // 2
+            elif (fb & w_att) and not (fb & b_att):
+                eg += PASSED_EG[r] // 3
+            if pos[ply, 9] & FILE_MASK[sq & 7] & ~(bit(sq + 1) - 1):
+                eg -= ROOK_BEHIND_PASSER
 
     # Mop-up: drive a bare king to the edge when a rook or more ahead.
     w_minors = popcount(pos[ply, 1] | pos[ply, 2])

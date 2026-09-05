@@ -40,7 +40,18 @@ try:
 except Exception as _exc:  # the numba engine is optional: fall back to the python engine
     print(f"numba engine unavailable, using fallback: {_exc!r}", flush=True)
 
-INCREMENT_MS = 500.0
+# The platform increment is fixed at 500 ms; local arenas at other controls set this
+# variable so time management sees the truth.
+
+
+def _env_ms(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+INCREMENT_MS = _env_ms("CHESSATHON_INCREMENT_MS", 500.0)
 MAX_DEPTH = 64
 
 # ---------------------------------------------------------------------------

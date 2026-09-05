@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -76,6 +77,8 @@ def main() -> None:
 
     agent = args.agent.resolve()
     opponent = args.opponent.resolve()
+    # Agents read the increment from the environment (the platform is fixed at 500 ms).
+    os.environ["CHESSATHON_INCREMENT_MS"] = str(args.increment_ms)
     fens = opening_fens()
     jobs = []
     for game in range(args.games):
