@@ -13,8 +13,9 @@ Place this window side-by-side with your Chess.com browser window:
 
 import contextlib
 import sys
+import threading
 import time
-from typing import override
+from typing import Any, override
 
 import chess
 import chess.svg
@@ -34,28 +35,101 @@ from PySide6.QtWidgets import (
 
 import agent
 
+try:
+    import nbcore as core
+except ImportError:
+    core = None  # type: ignore[assignment]
+
 BOARD_PIXELS = 512
 
 
 def reset_engine_state() -> None:
     """Clear all module-level persistent state between games."""
-    agent.stop_pondering()
-    if hasattr(agent, "GAME_HISTORY"):
-        agent.GAME_HISTORY.clear()
-    if hasattr(agent, "TT"):
-        agent.TT.clear()
-    if hasattr(agent, "TT_OLD"):
-        agent.TT_OLD.clear()
-    if hasattr(agent, "killers"):
-        for k in agent.killers:
-            k[0] = None
-            k[1] = None
-    if hasattr(agent, "history"):
-        agent.history[0] = [0] * 4096
-        agent.history[1] = [0] * 4096
-    if hasattr(agent, "counter_moves"):
-        agent.counter_moves[0] = [None] * 4096
-        agent.counter_moves[1] = [None] * 4096
+    if hasattr(agent, "stop_pondering"):
+        agent.stop_pondering()
+
+    # V2 Numba engine state
+    if hasattr(agent, "n_hist"):
+        agent.n_hist = 0
+    if hasattr(agent, "HIST_KEYS"):
+        agent.HIST_KEYS[:] = 0
+    if hasattr(agent, "TT_KEY"):
+        agent.TT_KEY[:] = 0
+    if hasattr(agent, "TT_DATA"):
+        agent.TT_DATA[:] = 0
+    if hasattr(agent, "HEUR"):
+        agent.HEUR[:] = 0
+    if hasattr(agent, "CTRL"):
+        agent.CTRL[:] = 0
+    if hasattr(agent, "STACK"):
+        agent.STACK[:] = 0
+    if hasattr(agent, "ROOT_MOVES"):
+        agent.ROOT_MOVES[:] = 0
+    if hasattr(agent, "SCORES"):
+        agent.SCORES[:] = 0
+
+    # Ensure search_lock is not locked
+    if hasattr(agent, "search_lock") and agent.search_lock.locked():
+        try:
+            agent.search_lock.release()
+        except RuntimeError:
+            agent.search_lock = threading.Lock()
+
+    # Fallback / V1 engine state
+    for mod in (agent, getattr(agent, "fallback", None)):
+        if mod is None:
+            continue
+        if hasattr(mod, "GAME_HISTORY"):
+            mod.GAME_HISTORY.clear()
+        if hasattr(mod, "TT"):
+            mod.TT.clear()
+        if hasattr(mod, "TT_OLD"):
+            mod.TT_OLD.clear()
+        if hasattr(mod, "killers"):
+            for k in mod.killers:
+                k[0] = None
+                k[1] = None
+        if hasattr(mod, "history"):
+            mod.history[0] = [0] * 4096
+            mod.history[1] = [0] * 4096
+        if hasattr(mod, "counter_moves"):
+            mod.counter_moves[0] = [None] * 4096
+            mod.counter_moves[1] = [None] * 4096
+
+
+def sync_game_history(board: chess.Board, engine_color: chess.Color) -> None:
+    """Synchronize engine game history with the current board state for repetition detection."""
+    # V2 Numba engine history
+    if (
+        core is not None
+        and hasattr(agent, "n_hist")
+        and hasattr(agent, "HIST_KEYS")
+        and hasattr(agent, "POS")
+        and hasattr(agent, "MB")
+    ):
+        agent.n_hist = 0
+        agent.HIST_KEYS[:] = 0
+        temp_b = chess.Board()
+        if engine_color == chess.WHITE and len(board.move_stack) > 0:
+            core.set_fen(agent.POS, agent.MB, chess.STARTING_FEN)
+            agent.HIST_KEYS[agent.n_hist] = agent.POS[0, core.P_KEY]
+            agent.n_hist += 1
+        for m in board.move_stack:
+            temp_b.push(m)
+            core.set_fen(agent.POS, agent.MB, temp_b.fen())
+            if agent.n_hist < len(agent.HIST_KEYS):
+                agent.HIST_KEYS[agent.n_hist] = agent.POS[0, core.P_KEY]
+                agent.n_hist += 1
+
+    # Fallback / V1 engine history
+    for mod in (agent, getattr(agent, "fallback", None)):
+        if mod is not None and hasattr(mod, "GAME_HISTORY"):
+            mod.GAME_HISTORY.clear()
+            temp_b = chess.Board()
+            mod.GAME_HISTORY.add(hash(temp_b._transposition_key()))
+            for m in board.move_stack:
+                temp_b.push(m)
+                mod.GAME_HISTORY.add(hash(temp_b._transposition_key()))
 
 
 class EngineWorker(QThread):
@@ -87,7 +161,7 @@ class ChessBoardWidget(QSvgWidget):
 
     @override
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button().value != 1:  # Left click only
+        if event.button() != Qt.MouseButton.LeftButton:  # Left click only
             return
         x = event.position().x()
         y = event.position().y()
@@ -115,7 +189,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         reset_engine_state()
-        self.setWindowTitle("AI Chessathon - Visual Relay for Chess.com")
+        variant = "Numba v2" if getattr(agent, "ENGINE_OK", False) else "Fallback v2"
+        self.setWindowTitle(f"AI Chessathon - Visual Relay for Chess.com ({variant})")
         self.setFixedSize(BOARD_PIXELS + 40, BOARD_PIXELS + 230)
 
         self.board = chess.Board()
@@ -271,7 +346,20 @@ class MainWindow(QMainWindow):
         self.worker.start()
 
     def _on_engine_move_ready(self, move_uci: str, elapsed: float) -> None:
-        move = chess.Move.from_uci(move_uci)
+        if not move_uci or move_uci == "0000":
+            self._handle_game_over()
+            return
+
+        try:
+            move = chess.Move.from_uci(move_uci)
+        except ValueError:
+            self._handle_game_over()
+            return
+
+        if move not in self.board.legal_moves:
+            self._handle_game_over()
+            return
+
         move_san = self.board.san(move)
         from_sq_name = chess.square_name(move.from_square)
         to_sq_name = chess.square_name(move.to_square)
@@ -284,7 +372,14 @@ class MainWindow(QMainWindow):
         self.last_engine_move = move
         self._refresh_board()
 
-        self.banner.setText(f"👉 Play on Chess.com: {from_sq_name} ➔ {to_sq_name} ({move_san})")
+        promo_str = ""
+        if move.promotion:
+            promo_name = chess.piece_name(move.promotion).capitalize()
+            promo_str = f" [Promote to {promo_name}]"
+
+        self.banner.setText(
+            f"👉 Play on Chess.com: {from_sq_name} ➔ {to_sq_name} ({move_san}){promo_str}"
+        )
         self.banner.setStyleSheet(
             "background-color: #14532d; color: #4ade80; border-radius: 8px; "
             "padding: 10px; border: 2px solid #22c55e;"
@@ -315,42 +410,65 @@ class MainWindow(QMainWindow):
         self._refresh_board()
 
     def _cancel_worker(self) -> None:
+        agent_any: Any = agent
         if self.worker is not None and self.worker.isRunning():
             with contextlib.suppress(RuntimeError, TypeError):
                 self.worker.move_ready.disconnect()
-            agent.stop_flag = True
-            self.worker.wait(1000)
+            if hasattr(agent, "stop_search") and getattr(agent, "ENGINE_OK", False):
+                agent.stop_search()
+            if hasattr(agent_any, "stop_flag"):
+                agent_any.stop_flag = True
+            if hasattr(agent_any, "fallback") and hasattr(agent_any.fallback, "stop_flag"):
+                agent_any.fallback.stop_flag = True
+            self.worker.wait(2000)
             if self.worker.isRunning():
                 self.worker.terminate()
                 self.worker.wait(500)
+                if hasattr(agent, "search_lock") and agent.search_lock.locked():
+                    try:
+                        agent.search_lock.release()
+                    except RuntimeError:
+                        agent.search_lock = threading.Lock()
             self.worker = None
-        agent.stop_flag = False
-        agent.stop_pondering()
+        if hasattr(agent_any, "stop_flag"):
+            agent_any.stop_flag = False
+        if hasattr(agent_any, "fallback") and hasattr(agent_any.fallback, "stop_flag"):
+            agent_any.fallback.stop_flag = False
+        if hasattr(agent, "stop_pondering"):
+            agent.stop_pondering()
 
     def _on_undo(self) -> None:
         self._cancel_worker()
-        if len(self.board.move_stack) >= 2:
+        popped = 0
+        if self.board.turn == self.engine_color and len(self.board.move_stack) >= 1:
+            self.board.pop()
+            popped = 1
+        elif len(self.board.move_stack) >= 2:
             self.board.pop()
             self.board.pop()
+            popped = 2
+
+        if popped > 0:
             self.last_engine_move = None
             self.selected_square = None
+            sync_game_history(self.board, self.engine_color)
             self._refresh_board()
-            if hasattr(agent, "GAME_HISTORY"):
-                agent.GAME_HISTORY.clear()
-                temp_b = chess.Board()
-                agent.GAME_HISTORY.add(hash(temp_b._transposition_key()))
-                for m in self.board.move_stack:
-                    temp_b.push(m)
-                    agent.GAME_HISTORY.add(hash(temp_b._transposition_key()))
-            self.banner.setText("Undid 1 full turn (your move & engine move)")
+            turn_str = "bot's move" if popped == 1 else "1 full turn (your move & engine move)"
+            self.banner.setText(f"Undid {turn_str}")
             self.banner.setStyleSheet(
                 "background-color: #27272a; color: #facc15; border-radius: 8px; padding: 10px;"
             )
+            self.status_label.setText("Click the bot's piece, then click its destination square.")
+            if self.board.turn == self.engine_color:
+                self._trigger_engine_think()
+        else:
+            self.status_label.setText("Nothing to undo.")
 
     @override
     def closeEvent(self, event: QCloseEvent) -> None:
         self._cancel_worker()
-        agent.stop_pondering()
+        if hasattr(agent, "stop_pondering"):
+            agent.stop_pondering()
         event.accept()
 
     def _on_reset(self) -> None:
@@ -365,6 +483,7 @@ class MainWindow(QMainWindow):
         self.banner.setStyleSheet(
             "background-color: #27272a; color: #4ade80; border-radius: 8px; padding: 10px;"
         )
+        self.status_label.setText("Click the bot's piece, then click its destination square.")
         if self.board.turn == self.engine_color:
             self._trigger_engine_think()
 
