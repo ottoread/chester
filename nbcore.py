@@ -11,6 +11,8 @@ from __future__ import annotations
 import numpy as np
 from numba import njit
 
+from nnue import FT_BIASES, FT_WEIGHTS, refresh_accumulator, update_accumulator
+
 # ---------------------------------------------------------------------------
 # Encoding
 # ---------------------------------------------------------------------------
@@ -41,7 +43,6 @@ FLAG_EP = 3
 FLAG_CASTLE = 4
 MAX_MOVES = 256
 MAX_PLY = 128
-ACC_N = 128  # NNUE accumulator width per perspective
 
 
 def i64(v: int) -> int:
@@ -124,22 +125,6 @@ CASTLE_RIGHTS_MASK[4] = 15 & ~3  # e1 king
 CASTLE_RIGHTS_MASK[56] = 15 & ~8
 CASTLE_RIGHTS_MASK[63] = 15 & ~4
 CASTLE_RIGHTS_MASK[60] = 15 & ~12
-
-# NNUE weights (see tools/train_nnue.py for the contract).
-_W_PATH = __import__("pathlib").Path(__file__).resolve().parent / "weights" / "nnue.npz"
-try:
-    _w = np.load(_W_PATH)
-    NN_W1 = np.ascontiguousarray(_w["W1"].astype(np.int16))
-    NN_B1 = np.ascontiguousarray(_w["b1"].astype(np.int16))
-    NN_W2 = np.ascontiguousarray(_w["W2"].astype(np.int16))
-    NN_B2 = int(_w["b2"])
-    NNUE_OK = NN_W1.shape == (768, ACC_N) and NN_W2.shape == (2 * ACC_N,)
-except Exception:  # missing or malformed weights: the classical evaluation is used
-    NN_W1 = np.zeros((768, ACC_N), dtype=np.int16)
-    NN_B1 = np.zeros(ACC_N, dtype=np.int16)
-    NN_W2 = np.zeros(2 * ACC_N, dtype=np.int16)
-    NN_B2 = 0
-    NNUE_OK = False
 
 # PeSTO tables for incremental evaluation. PST[piece][sq] already includes material and
 # sign: white pieces add, black pieces subtract, and black's table is mirrored.
@@ -460,46 +445,14 @@ def gen_moves(
     return n
 
 
-@njit("void(int16[:, :, ::1], int64, int64, int64, int64)", cache=False, nogil=True)
-def acc_add(acc: np.ndarray, ply: int, piece: int, sq: int, sign: int) -> None:
-    """Add (sign=+1) or remove (sign=-1) a piece from both perspective accumulators."""
-    fw = piece * 64 + sq
-    fb = ((piece + 6) % 12) * 64 + (sq ^ 56)
-    if sign > 0:
-        for i in range(ACC_N):
-            acc[ply, 0, i] += NN_W1[fw, i]
-            acc[ply, 1, i] += NN_W1[fb, i]
-    else:
-        for i in range(ACC_N):
-            acc[ply, 0, i] -= NN_W1[fw, i]
-            acc[ply, 1, i] -= NN_W1[fb, i]
-
-
-@njit("void(int64[:, ::1], int8[:, ::1], int16[:, :, ::1], int64)", cache=False, nogil=True)
-def acc_refresh(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int) -> None:
-    """Recompute the accumulators for row `ply` from scratch."""
-    for i in range(ACC_N):
-        acc[ply, 0, i] = NN_B1[i]
-        acc[ply, 1, i] = NN_B1[i]
-    for sq in range(64):
-        piece = mb[ply, sq]
-        if piece != EMPTY:
-            acc_add(acc, ply, piece, sq, 1)
-
-
-@njit(
-    "boolean(int64[:, ::1], int8[:, ::1], int16[:, :, ::1], int64, int64)", cache=False, nogil=True
-)
-def make_move(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int, move: int) -> bool:
+@njit(cache=False, nogil=True)
+def make_move_no_acc(pos: np.ndarray, mb: np.ndarray, ply: int, move: int) -> bool:
     """Copy-make: write the position after `move` into row ply+1. Returns legality."""
     nxt = ply + 1
     for i in range(P_WIDTH):
         pos[nxt, i] = pos[ply, i]
     for i in range(64):
         mb[nxt, i] = mb[ply, i]
-    for i in range(ACC_N):
-        acc[nxt, 0, i] = acc[ply, 0, i]
-        acc[nxt, 1, i] = acc[ply, 1, i]
 
     side = pos[ply, P_SIDE]
     them = 1 - side
@@ -530,7 +483,6 @@ def make_move(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int, move: 
         pos[nxt, cap_piece] ^= bit(cap_sq)
         pos[nxt, P_OCC_W + them] ^= bit(cap_sq)
         mb[nxt, cap_sq] = EMPTY
-        acc_add(acc, nxt, cap_piece, cap_sq, -1)
         key ^= ZOB_PIECE[cap_piece, cap_sq]
         mg -= PST_MG[cap_piece, cap_sq]
         eg -= PST_EG[cap_piece, cap_sq]
@@ -538,7 +490,6 @@ def make_move(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int, move: 
     elif captured != EMPTY:
         pos[nxt, captured] ^= to_bit
         pos[nxt, P_OCC_W + them] ^= to_bit
-        acc_add(acc, nxt, captured, to, -1)
         key ^= ZOB_PIECE[captured, to]
         mg -= PST_MG[captured, to]
         eg -= PST_EG[captured, to]
@@ -549,7 +500,6 @@ def make_move(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int, move: 
     pos[nxt, piece] ^= from_bit
     pos[nxt, P_OCC_W + side] ^= from_bit | to_bit
     mb[nxt, frm] = EMPTY
-    acc_add(acc, nxt, piece, frm, -1)
     key ^= ZOB_PIECE[piece, frm]
     mg -= PST_MG[piece, frm]
     eg -= PST_EG[piece, frm]
@@ -557,7 +507,6 @@ def make_move(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int, move: 
         new_piece = 6 * side + promo
         pos[nxt, new_piece] ^= to_bit
         mb[nxt, to] = new_piece
-        acc_add(acc, nxt, new_piece, to, 1)
         key ^= ZOB_PIECE[new_piece, to]
         mg += PST_MG[new_piece, to]
         eg += PST_EG[new_piece, to]
@@ -565,7 +514,6 @@ def make_move(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int, move: 
     else:
         pos[nxt, piece] ^= to_bit
         mb[nxt, to] = piece
-        acc_add(acc, nxt, piece, to, 1)
         key ^= ZOB_PIECE[piece, to]
         mg += PST_MG[piece, to]
         eg += PST_EG[piece, to]
@@ -593,8 +541,6 @@ def make_move(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int, move: 
         pos[nxt, P_OCC_W + side] ^= rb
         mb[nxt, r_from] = EMPTY
         mb[nxt, r_to] = rook
-        acc_add(acc, nxt, rook, r_from, -1)
-        acc_add(acc, nxt, rook, r_to, 1)
         key ^= ZOB_PIECE[rook, r_from] ^ ZOB_PIECE[rook, r_to]
         mg += PST_MG[rook, r_to] - PST_MG[rook, r_from]
         eg += PST_EG[rook, r_to] - PST_EG[rook, r_from]
@@ -618,14 +564,22 @@ def make_move(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int, move: 
     return not attacked(pos, nxt, king_sq, them)
 
 
-@njit("void(int64[:, ::1], int8[:, ::1], int16[:, :, ::1], int64)", cache=False, nogil=True)
-def make_null(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int) -> None:
+@njit(cache=False, nogil=True)
+def make_move(pos: np.ndarray, mb: np.ndarray, ply: int, move: int, acc: np.ndarray) -> bool:
+    if not make_move_no_acc(pos, mb, ply, move):
+        return False
+    update_accumulator(pos, mb, ply, move, acc, FT_WEIGHTS, FT_BIASES)
+    return True
+
+
+@njit(cache=False, nogil=True)
+def make_null(pos: np.ndarray, mb: np.ndarray, ply: int, acc: np.ndarray) -> None:
     nxt = ply + 1
     for i in range(P_WIDTH):
         pos[nxt, i] = pos[ply, i]
     for i in range(64):
         mb[nxt, i] = mb[ply, i]
-    for i in range(ACC_N):
+    for i in range(acc.shape[2]):
         acc[nxt, 0, i] = acc[ply, 0, i]
         acc[nxt, 1, i] = acc[ply, 1, i]
     key = pos[ply, P_KEY] ^ ZOB_SIDE
@@ -639,20 +593,18 @@ def make_null(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int) -> Non
 
 
 @njit(cache=False, nogil=True)
-def perft(
-    pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, moves: np.ndarray, ply: int, depth: int
-) -> int:
+def perft(pos: np.ndarray, mb: np.ndarray, moves: np.ndarray, ply: int, depth: int) -> int:
     n = gen_moves(pos, mb, ply, moves, False)
     if depth == 1:
         count = 0
         for i in range(n):
-            if make_move(pos, mb, acc, ply, moves[ply, i]):
+            if make_move_no_acc(pos, mb, ply, moves[ply, i]):
                 count += 1
         return count
     total = 0
     for i in range(n):
-        if make_move(pos, mb, acc, ply, moves[ply, i]):
-            total += perft(pos, mb, acc, moves, ply + 1, depth - 1)
+        if make_move_no_acc(pos, mb, ply, moves[ply, i]):
+            total += perft(pos, mb, moves, ply + 1, depth - 1)
     return total
 
 
@@ -661,15 +613,14 @@ def perft(
 # ---------------------------------------------------------------------------
 
 
-def new_arrays() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def new_arrays() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     pos = np.zeros((MAX_PLY + 2, P_WIDTH), dtype=np.int64)
     mb = np.full((MAX_PLY + 2, 64), EMPTY, dtype=np.int8)
     moves = np.zeros((MAX_PLY + 2, MAX_MOVES), dtype=np.int32)
-    acc = np.zeros((MAX_PLY + 2, 2, ACC_N), dtype=np.int16)
-    return pos, mb, moves, acc
+    return pos, mb, moves
 
 
-def set_fen(pos: np.ndarray, mb: np.ndarray, fen: str) -> None:
+def set_fen(pos: np.ndarray, mb: np.ndarray, fen: str, acc: np.ndarray | None = None) -> None:
     """Load a FEN into row 0 of the position arrays."""
     parts = fen.split()
     placement, side = parts[0], parts[1]
@@ -740,6 +691,9 @@ def set_fen(pos: np.ndarray, mb: np.ndarray, fen: str) -> None:
     pos[0, P_MG] = mg
     pos[0, P_EG] = eg
     pos[0, P_PHASE] = phase
+    if acc is not None:
+        refresh_accumulator(pos, 0, WHITE, acc, FT_WEIGHTS, FT_BIASES)
+        refresh_accumulator(pos, 0, BLACK, acc, FT_WEIGHTS, FT_BIASES)
 
 
 def move_to_uci(move: int) -> str:
