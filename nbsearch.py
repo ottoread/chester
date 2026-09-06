@@ -13,6 +13,7 @@ import numpy as np
 from numba import njit
 
 from nbcore import (
+    ACC_N,
     BLACK,
     EMPTY,
     FILE_A,
@@ -22,6 +23,9 @@ from nbcore import (
     KNIGHT_ATT,
     MAX_MOVES,
     MAX_PLY,
+    NN_B2,
+    NN_W2,
+    NNUE_OK,
     NOT_FILE_A,
     NOT_FILE_H,
     P_EG,
@@ -83,6 +87,7 @@ H_KILLER = 2  # ply * 2 + slot
 # stack array columns (int32[MAX_PLY, 4])
 S_EVAL = 0
 S_MOVE = 1
+S_PT = 2  # piece * 64 + to of the move made at this ply, -1 for a null move
 
 SEE_VAL = np.array(
     [100, 320, 330, 500, 900, 20000, 100, 320, 330, 500, 900, 20000, 0], dtype=np.int64
@@ -164,8 +169,17 @@ _M2 = "int8[:, ::1]"
 _I2 = "int32[:, ::1]"
 _A1 = "int64[::1]"
 _R1 = "int32[::1]"
-_STATE = f"{_A2}, {_M2}, {_I2}, {_I2}, {_A1}, {_A1}, {_I2}, {_I2}, {_A1}, int64, {_A1}"
-SIG_SCORE_MOVES = f"void({_A2}, {_M2}, int64, {_I2}, {_I2}, int64, int64, {_I2}, int64)"
+_C3 = "int32[:, :, ::1]"
+_H3 = "int16[:, :, ::1]"
+_STATE = (
+    f"{_A2}, {_M2}, {_H3}, {_I2}, {_I2}, {_A1}, {_A1}, {_I2}, {_I2}, {_A1}, int64, {_A1}, {_C3}"
+)
+SIG_SCORE_MOVES = (
+    f"void({_A2}, {_M2}, int64, {_I2}, {_I2}, int64, int64, {_I2}, int64, {_C3}, int64, int64)"
+)
+SIG_UPDATE_HISTORY = (
+    f"void({_I2}, int64, {_I2}, {_I2}, int64, int64, int64, int64, {_M2}, {_C3}, int64, int64)"
+)
 SIG_QSEARCH = f"int64({_STATE}, int64, int64, int64)"
 SIG_NEGAMAX = f"int64({_STATE}, int64, int64, int64, int64, boolean, boolean)"
 SIG_SEARCH_ROOT = f"int64({_STATE}, {_R1}, int64, int64, int64, int64)"
@@ -446,6 +460,29 @@ def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int) -> int:
     return int(-score + TEMPO)
 
 
+@njit("int64(int64[:, ::1], int8[:, ::1], int16[:, :, ::1], int64)", cache=False, nogil=True)
+def evaluate_nn(pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, ply: int) -> int:
+    """NNUE evaluation from the side to move's view; falls back to the classical terms
+    when no weights are loaded."""
+    if not NNUE_OK:
+        return evaluate(pos, mb, ply)
+    stm = pos[ply, P_SIDE]
+    total = NN_B2
+    for i in range(ACC_N):
+        a = acc[ply, stm, i]
+        if a < 0:
+            a = 0
+        elif a > 127:
+            a = 127
+        b = acc[ply, 1 - stm, i]
+        if b < 0:
+            b = 0
+        elif b > 127:
+            b = 127
+        total += NN_W2[i] * a + NN_W2[ACC_N + i] * b
+    return (total * 400) // (127 * 256)
+
+
 # ---------------------------------------------------------------------------
 # Static exchange evaluation
 # ---------------------------------------------------------------------------
@@ -587,6 +624,9 @@ def score_moves(
     tt_move: int,
     heur: np.ndarray,
     prev_move: int,
+    cont: np.ndarray,
+    pt1: int,
+    pt2: int,
 ) -> None:
     side = pos[ply, P_SIDE]
     k1 = heur[H_KILLER, ply * 2]
@@ -625,7 +665,13 @@ def score_moves(
         elif m == counter:
             scores[ply, i] = SCORE_COUNTER
         else:
-            scores[ply, i] = heur[H_HISTORY, side * 4096 + (frm << 6) + to]
+            idx2 = mb[ply, frm] * 64 + to
+            sc = heur[H_HISTORY, side * 4096 + (frm << 6) + to]
+            if pt1 >= 0:
+                sc += cont[0, pt1, idx2]
+            if pt2 >= 0:
+                sc += cont[1, pt2, idx2]
+            scores[ply, i] = sc
 
 
 @njit("int64(int32[:, ::1], int32[:, ::1], int64, int64, int64)", cache=False, nogil=True)
@@ -647,11 +693,7 @@ def pick_move(moves: np.ndarray, scores: np.ndarray, ply: int, i: int, n: int) -
     return int(moves[ply, i])
 
 
-@njit(
-    "void(int32[:, ::1], int64, int32[:, ::1], int32[:, ::1], int64, int64, int64, int64)",
-    cache=False,
-    nogil=True,
-)
+@njit(SIG_UPDATE_HISTORY, cache=False, nogil=True)
 def update_history(
     heur: np.ndarray,
     side: int,
@@ -661,20 +703,32 @@ def update_history(
     upto: int,
     cutoff: int,
     depth: int,
+    mb: np.ndarray,
+    cont: np.ndarray,
+    pt1: int,
+    pt2: int,
 ) -> None:
-    """History with gravity over the quiet moves tried at this node (indices < upto)."""
+    """History with gravity over the quiet moves tried at this node (indices < upto),
+    for the plain from-to table and the one- and two-ply continuation tables."""
     bonus = min(1536, 16 * depth * depth)
     for i in range(upto + 1):
         m = moves[ply, i]
         flag = (m >> 15) & 7
         if flag == FLAG_CAPTURE or flag == FLAG_EP or ((m >> 12) & 7) != 0:  # noqa: SIM109
             continue
-        idx = side * 4096 + ((m & 63) << 6) + ((m >> 6) & 63)
+        frm = m & 63
+        to = (m >> 6) & 63
+        delta = bonus if m == cutoff else -bonus
+        idx = side * 4096 + (frm << 6) + to
         h = heur[H_HISTORY, idx]
-        if m == cutoff:
-            heur[H_HISTORY, idx] = h + bonus - (h * bonus) // 16384
-        else:
-            heur[H_HISTORY, idx] = h - bonus - (h * bonus) // 16384
+        heur[H_HISTORY, idx] = h + delta - (h * bonus) // 16384
+        idx2 = mb[ply, frm] * 64 + to
+        if pt1 >= 0:
+            h = cont[0, pt1, idx2]
+            cont[0, pt1, idx2] = h + delta - (h * bonus) // 16384
+        if pt2 >= 0:
+            h = cont[1, pt2, idx2]
+            cont[1, pt2, idx2] = h + delta - (h * bonus) // 16384
 
 
 @njit("boolean(int64[:, ::1], int64, int64[::1], int64)", cache=False, nogil=True)
@@ -709,6 +763,7 @@ def is_repetition(pos: np.ndarray, ply: int, hist_keys: np.ndarray, n_hist: int)
 def qsearch(
     pos: np.ndarray,
     mb: np.ndarray,
+    acc: np.ndarray,
     moves: np.ndarray,
     scores: np.ndarray,
     tt_key: np.ndarray,
@@ -718,6 +773,7 @@ def qsearch(
     hist_keys: np.ndarray,
     n_hist: int,
     ctrl: np.ndarray,
+    cont: np.ndarray,
     ply: int,
     alpha: int,
     beta: int,
@@ -729,7 +785,7 @@ def qsearch(
     if ply > ctrl[C_SELDEPTH]:
         ctrl[C_SELDEPTH] = ply
     if ply >= MAX_PLY - 2:
-        return evaluate(pos, mb, ply)
+        return evaluate_nn(pos, mb, acc, ply)
     if pos[ply, P_HALFMOVE] >= 100 or is_repetition(pos, ply, hist_keys, n_hist):
         return DRAW_SCORE
 
@@ -758,14 +814,14 @@ def qsearch(
         best = -INF
         n = gen_moves(pos, mb, ply, moves, False)
     else:
-        stand_pat = tt_eval if has_eval else evaluate(pos, mb, ply)
+        stand_pat = tt_eval if has_eval else evaluate_nn(pos, mb, acc, ply)
         if stand_pat >= beta:
             return stand_pat
         if stand_pat > alpha:
             alpha = stand_pat
         best = stand_pat
         n = gen_moves(pos, mb, ply, moves, True)
-    score_moves(pos, mb, ply, moves, scores, n, tt_move, heur, 0)
+    score_moves(pos, mb, ply, moves, scores, n, tt_move, heur, 0, cont, -1, -1)
 
     original_alpha = alpha
     best_move = 0
@@ -786,12 +842,13 @@ def qsearch(
                     continue  # losing capture by SEE
             elif promo != 4:
                 continue  # only queen promotions among the quiet moves
-        if not make_move(pos, mb, ply, m):
+        if not make_move(pos, mb, acc, ply, m):
             continue
         legal += 1
         score = -qsearch(
             pos,
             mb,
+            acc,
             moves,
             scores,
             tt_key,
@@ -801,6 +858,7 @@ def qsearch(
             hist_keys,
             n_hist,
             ctrl,
+            cont,
             ply + 1,
             -beta,
             -alpha,
@@ -834,6 +892,7 @@ def qsearch(
 def negamax(
     pos: np.ndarray,
     mb: np.ndarray,
+    acc: np.ndarray,
     moves: np.ndarray,
     scores: np.ndarray,
     tt_key: np.ndarray,
@@ -843,6 +902,7 @@ def negamax(
     hist_keys: np.ndarray,
     n_hist: int,
     ctrl: np.ndarray,
+    cont: np.ndarray,
     ply: int,
     depth: int,
     alpha: int,
@@ -855,7 +915,7 @@ def negamax(
         ctrl[C_ABORTED] = 1
         return 0
     if ply >= MAX_PLY - 2:
-        return evaluate(pos, mb, ply)
+        return evaluate_nn(pos, mb, acc, ply)
 
     checked = in_check(pos, ply)
     if checked:
@@ -864,6 +924,7 @@ def negamax(
         return qsearch(
             pos,
             mb,
+            acc,
             moves,
             scores,
             tt_key,
@@ -873,6 +934,7 @@ def negamax(
             hist_keys,
             n_hist,
             ctrl,
+            cont,
             ply,
             alpha,
             beta,
@@ -924,7 +986,7 @@ def negamax(
         static_eval = -INF
         improving = False
     else:
-        static_eval = tt_eval if tt_eval != -INF else evaluate(pos, mb, ply)
+        static_eval = tt_eval if tt_eval != -INF else evaluate_nn(pos, mb, acc, ply)
         if (
             tt_flag == FLAG_EXACT
             or (tt_flag == FLAG_LOWER and tt_score > static_eval)
@@ -943,6 +1005,7 @@ def negamax(
             score = qsearch(
                 pos,
                 mb,
+                acc,
                 moves,
                 scores,
                 tt_key,
@@ -952,6 +1015,7 @@ def negamax(
                 hist_keys,
                 n_hist,
                 ctrl,
+                cont,
                 ply,
                 alpha,
                 beta,
@@ -965,11 +1029,13 @@ def negamax(
         non_pawn = pos[ply, P_OCC_W + side] & ~(pos[ply, 6 * side] | pos[ply, 6 * side + 5])
         if can_null and depth >= 3 and static_eval >= beta and non_pawn != 0:
             reduction = 3 + depth // 3 + min(3, (static_eval - beta) // 200)
-            make_null(pos, mb, ply)
+            make_null(pos, mb, acc, ply)
             stack[ply, S_MOVE] = 0
+            stack[ply, S_PT] = -1
             score = -negamax(
                 pos,
                 mb,
+                acc,
                 moves,
                 scores,
                 tt_key,
@@ -979,6 +1045,7 @@ def negamax(
                 hist_keys,
                 n_hist,
                 ctrl,
+                cont,
                 ply + 1,
                 depth - 1 - reduction,
                 -beta,
@@ -997,8 +1064,10 @@ def negamax(
 
     side = pos[ply, P_SIDE]
     prev_move = stack[ply - 1, S_MOVE] if ply > 0 else 0
+    pt1 = stack[ply - 1, S_PT] if ply > 0 else -1
+    pt2 = stack[ply - 2, S_PT] if ply > 1 else -1
     n = gen_moves(pos, mb, ply, moves, False)
-    score_moves(pos, mb, ply, moves, scores, n, tt_move, heur, prev_move)
+    score_moves(pos, mb, ply, moves, scores, n, tt_move, heur, prev_move, cont, pt1, pt2)
 
     best_score = -INF
     best_move = 0
@@ -1028,14 +1097,16 @@ def negamax(
                 if (move_score - SCORE_BAD_CAPTURE) < -90 * depth:
                     continue
 
-        if not make_move(pos, mb, ply, m):
+        if not make_move(pos, mb, acc, ply, m):
             continue
         stack[ply, S_MOVE] = m
+        stack[ply, S_PT] = mb[ply, m & 63] * 64 + ((m >> 6) & 63)
         new_depth = depth - 1
         if searched == 0:
             score = -negamax(
                 pos,
                 mb,
+                acc,
                 moves,
                 scores,
                 tt_key,
@@ -1045,6 +1116,7 @@ def negamax(
                 hist_keys,
                 n_hist,
                 ctrl,
+                cont,
                 ply + 1,
                 new_depth,
                 -beta,
@@ -1065,6 +1137,8 @@ def negamax(
                         reduction -= 1
                     if in_check(pos, ply + 1):
                         reduction -= 1
+                    if move_score < SCORE_COUNTER:
+                        reduction -= max(-2, min(2, move_score // 8192))
                 elif is_capture and move_score < 0 and move_score > SCORE_UNDERPROMO:
                     reduction = 1
                 if reduction > new_depth - 1:
@@ -1074,6 +1148,7 @@ def negamax(
             score = -negamax(
                 pos,
                 mb,
+                acc,
                 moves,
                 scores,
                 tt_key,
@@ -1083,6 +1158,7 @@ def negamax(
                 hist_keys,
                 n_hist,
                 ctrl,
+                cont,
                 ply + 1,
                 new_depth - reduction,
                 -alpha - 1,
@@ -1094,6 +1170,7 @@ def negamax(
                 score = -negamax(
                     pos,
                     mb,
+                    acc,
                     moves,
                     scores,
                     tt_key,
@@ -1103,6 +1180,7 @@ def negamax(
                     hist_keys,
                     n_hist,
                     ctrl,
+                    cont,
                     ply + 1,
                     new_depth,
                     -alpha - 1,
@@ -1114,6 +1192,7 @@ def negamax(
                 score = -negamax(
                     pos,
                     mb,
+                    acc,
                     moves,
                     scores,
                     tt_key,
@@ -1123,6 +1202,7 @@ def negamax(
                     hist_keys,
                     n_hist,
                     ctrl,
+                    cont,
                     ply + 1,
                     new_depth,
                     -beta,
@@ -1152,7 +1232,9 @@ def negamax(
                                 H_COUNTER,
                                 side * 4096 + ((prev_move & 63) << 6) + ((prev_move >> 6) & 63),
                             ] = m
-                        update_history(heur, side, moves, scores, ply, i, m, depth)
+                        update_history(
+                            heur, side, moves, scores, ply, i, m, depth, mb, cont, pt1, pt2
+                        )
                     break
 
     if searched == 0:
@@ -1173,6 +1255,7 @@ def negamax(
 def search_root(
     pos: np.ndarray,
     mb: np.ndarray,
+    acc: np.ndarray,
     moves: np.ndarray,
     scores: np.ndarray,
     tt_key: np.ndarray,
@@ -1182,6 +1265,7 @@ def search_root(
     hist_keys: np.ndarray,
     n_hist: int,
     ctrl: np.ndarray,
+    cont: np.ndarray,
     root_moves: np.ndarray,
     n_root: int,
     depth: int,
@@ -1193,7 +1277,7 @@ def search_root(
     ctrl[C_ROOT_COMPLETED] = 0
     ctrl[C_ROOT_BEST] = 0
     checked = in_check(pos, 0)
-    stack[0, S_EVAL] = -INF if checked else evaluate(pos, mb, 0)
+    stack[0, S_EVAL] = -INF if checked else evaluate_nn(pos, mb, acc, 0)
     best_score = -INF
     best_move = 0
     one = int(np.int64(1))
@@ -1201,13 +1285,15 @@ def search_root(
     no = depth < 0
     for i in range(n_root):
         m = root_moves[i]
-        if not make_move(pos, mb, 0, m):
+        if not make_move(pos, mb, acc, 0, m):
             continue
         stack[0, S_MOVE] = m
+        stack[0, S_PT] = mb[0, m & 63] * 64 + ((m >> 6) & 63)
         if i == 0:
             score = -negamax(
                 pos,
                 mb,
+                acc,
                 moves,
                 scores,
                 tt_key,
@@ -1217,6 +1303,7 @@ def search_root(
                 hist_keys,
                 n_hist,
                 ctrl,
+                cont,
                 one,
                 depth - 1,
                 -beta,
@@ -1228,6 +1315,7 @@ def search_root(
             score = -negamax(
                 pos,
                 mb,
+                acc,
                 moves,
                 scores,
                 tt_key,
@@ -1237,6 +1325,7 @@ def search_root(
                 hist_keys,
                 n_hist,
                 ctrl,
+                cont,
                 one,
                 depth - 1,
                 -alpha - 1,
@@ -1248,6 +1337,7 @@ def search_root(
                 score = -negamax(
                     pos,
                     mb,
+                    acc,
                     moves,
                     scores,
                     tt_key,
@@ -1257,6 +1347,7 @@ def search_root(
                     hist_keys,
                     n_hist,
                     ctrl,
+                    cont,
                     one,
                     depth - 1,
                     -beta,
@@ -1294,12 +1385,18 @@ def search_root(
     return best_score
 
 
-@njit("int64(int64[:, ::1], int8[:, ::1], int32[:, ::1], int32[::1])", cache=False, nogil=True)
-def legal_root_moves(pos: np.ndarray, mb: np.ndarray, moves: np.ndarray, out: np.ndarray) -> int:
+@njit(
+    "int64(int64[:, ::1], int8[:, ::1], int16[:, :, ::1], int32[:, ::1], int32[::1])",
+    cache=False,
+    nogil=True,
+)
+def legal_root_moves(
+    pos: np.ndarray, mb: np.ndarray, acc: np.ndarray, moves: np.ndarray, out: np.ndarray
+) -> int:
     n = gen_moves(pos, mb, 0, moves, False)
     k = 0
     for i in range(n):
-        if make_move(pos, mb, 0, moves[0, i]):
+        if make_move(pos, mb, acc, 0, moves[0, i]):
             out[k] = moves[0, i]
             k += 1
     return k
@@ -1315,4 +1412,5 @@ def new_search_arrays() -> dict[str, np.ndarray]:
         "hist_keys": np.zeros(1024, dtype=np.int64),
         "ctrl": np.zeros(8, dtype=np.int64),
         "root_moves": np.zeros(MAX_MOVES, dtype=np.int32),
+        "cont": np.zeros((2, 768, 768), dtype=np.int32),
     }

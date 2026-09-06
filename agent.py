@@ -59,7 +59,7 @@ MAX_DEPTH = 64
 # ---------------------------------------------------------------------------
 
 if ENGINE_OK:
-    POS, MB, MOVES = core.new_arrays()
+    POS, MB, MOVES, ACC = core.new_arrays()
     ARR = search.new_search_arrays()
     SCORES = ARR["scores"]
     TT_KEY = ARR["tt_key"]
@@ -69,6 +69,7 @@ if ENGINE_OK:
     HIST_KEYS = ARR["hist_keys"]
     CTRL = ARR["ctrl"]
     ROOT_MOVES = ARR["root_moves"]
+    CONT = ARR["cont"]
 n_hist = 0
 
 ponder_thread: threading.Thread | None = None
@@ -89,6 +90,7 @@ def run_root(depth: int, alpha: int, beta: int, n_root: int) -> int:
         search.search_root(
             POS,
             MB,
+            ACC,
             MOVES,
             SCORES,
             TT_KEY,
@@ -98,6 +100,7 @@ def run_root(depth: int, alpha: int, beta: int, n_root: int) -> int:
             HIST_KEYS,
             n_hist,
             CTRL,
+            CONT,
             ROOT_MOVES,
             n_root,
             depth,
@@ -120,7 +123,7 @@ def promote(move: int, n_root: int) -> None:
 def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = True) -> int:
     """Deepen until the soft budget says another iteration will not fit, or stop is set."""
     start = time.perf_counter()
-    n_root = int(search.legal_root_moves(POS, MB, MOVES, ROOT_MOVES))
+    n_root = int(search.legal_root_moves(POS, MB, ACC, MOVES, ROOT_MOVES))
     if n_root == 0:
         return 0
     # Hash move first if we have one.
@@ -169,7 +172,7 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
             best_score = score
             promote(found, n_root)
         elapsed = time.perf_counter() - start
-        if verbose:
+        if verbose and depth % 5 == 0:  # keep the platform log short
             print(
                 f"depth {depth}/{int(CTRL[search.C_SELDEPTH])} score {score} "
                 f"nodes {int(CTRL[search.C_NODES])} time {elapsed * 1000:.0f}ms "
@@ -194,15 +197,19 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
 
 
 def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]:
-    """Return (soft, hard) budgets in seconds."""
+    """Return (soft, hard) budgets in seconds.
+
+    The search stops at the first iteration boundary past 0.6 * soft, so it typically
+    spends about half of `soft`. The divisor below is chosen so that a 120 s + 0.5 s game
+    still has roughly 30 s left at move 50 and settles near 8 s, never hoarding time
+    the way a 1/28th share did (Round 29 ended with 38 s unused and a lost endgame).
+    """
     non_pawn = (board.occupied & ~board.pawns & ~board.kings).bit_count()
-    # Spend evenly: about a thirtieth of the clock per move on a full board, a little
-    # more once pieces come off, and never more than a fifth of what is left.
-    moves_to_go = max(24, 18 + non_pawn)
+    moves_to_go = max(12, 8 + non_pawn // 2)  # 15 on a full board, 12 in the endgame
     soft = time_left_ms / moves_to_go + min(0.7 * INCREMENT_MS, 0.1 * time_left_ms)
     soft = min(soft, time_left_ms * 0.2)
-    fraction = 0.3 if time_left_ms > 10000 else 0.2
-    hard = min(2.0 * soft, time_left_ms * fraction, time_left_ms - 150.0)
+    fraction = 0.25 if time_left_ms > 10000 else 0.2
+    hard = min(1.8 * soft, time_left_ms * fraction, time_left_ms - 150.0)
     if time_left_ms < 2000:
         # Emergency: the increment refills faster than this spends, so the clock recovers.
         hard = min(hard, time_left_ms * 0.15)
@@ -322,6 +329,7 @@ def numba_move(fen: str, time_left_ms: int) -> str:
         return "0000"
 
     core.set_fen(POS, MB, fen)
+    core.acc_refresh(POS, MB, ACC, 0)
     if n_hist < len(HIST_KEYS):
         HIST_KEYS[n_hist] = POS[0, core.P_KEY]
         n_hist += 1
@@ -354,12 +362,13 @@ def numba_move(fen: str, time_left_ms: int) -> str:
 
     # Record the position after our move for repetition detection, then ponder on it.
     move_int = core.encode_uci(POS, MB, best.uci())
-    if move_int and core.make_move(POS, MB, 0, move_int):
+    if move_int and core.make_move(POS, MB, ACC, 0, move_int):
         if n_hist < len(HIST_KEYS):
             HIST_KEYS[n_hist] = POS[1, core.P_KEY]
             n_hist += 1
         POS[0, :] = POS[1, :]
         MB[0, :] = MB[1, :]
+        ACC[0, :, :] = ACC[1, :, :]
         board.push(best)
         if not board.is_game_over():
             start_pondering()
@@ -379,7 +388,8 @@ def numba_move(fen: str, time_left_ms: int) -> str:
 def _warm_up() -> None:
     t0 = time.perf_counter()
     core.set_fen(POS, MB, chess.STARTING_FEN)
-    n_root = int(search.legal_root_moves(POS, MB, MOVES, ROOT_MOVES))
+    core.acc_refresh(POS, MB, ACC, 0)
+    n_root = int(search.legal_root_moves(POS, MB, ACC, MOVES, ROOT_MOVES))
     CTRL[:] = 0
     for depth in range(1, 4):
         run_root(depth, -search.INF, search.INF, n_root)
