@@ -32,7 +32,7 @@ def play_game(
     agent_plays_white: bool,
     base_ms: int = 5000,
     inc_ms: int = 100,
-    init_budget_s: float = 30.0,
+    init_budget_s: float = 60.0,
 ) -> tuple[str, str, list[str]]:
     """Play a single game between Chester agent and calibrated Stockfish."""
     board = chess.Board(start_fen)
@@ -230,6 +230,7 @@ def main() -> int:
     print(f"Time Control:   {args.base_ms / 1000:.1f}s + {args.inc_ms / 1000:.1f}s")
     print(f"Total Games:    {args.games}")
     print("=" * 70)
+    os.environ["CHESSATHON_INCREMENT_MS"] = str(args.inc_ms)
 
     openings = opening_fens()
     wins = 0

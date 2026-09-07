@@ -1,10 +1,7 @@
-6r1/4qprk/p2pbn1p/P1p1p1p1/2N1P3/1PBP3P/1PQ2PP1/1R3RK1 w - - 3 23 bm f2f3; id "G1_m19_MISTAKE";
-6r1/4qprk/p2pbn1p/P1p1p3/1PN1P1p1/2BP3P/1PQ2PP1/1R3RK1 w - - 0 24 bm g2g3; id "G1_m20_MISTAKE";
-6r1/4qprk/p2pb2p/P1P1p2n/2N1P2P/2BP2p1/1PQ2PP1/1R3RK1 w - - 1 26 bm f2g3; id "G1_m22_MISTAKE";
-5rk1/r1q2ppp/p2p1n2/2p1p3/B2bP3/5Q1P/P2B1PP1/1R1R2K1 b - - 5 21 bm f8c8; id "G2_m17_MISTAKE";
-4r1k1/3n1ppp/p7/2b5/1BRp1p2/1B5P/P4PK1/8 b - - 1 33 bm e8e5; id "G2_m29_MISTAKE";
-2rq1rk1/pp1npp2/3p1bpp/8/3NP3/2N5/PPPQ1PPP/2KR1R2 w - - 4 13 bm f2f4; id "G5_m9_MISTAKE";
-3r2k1/pp1npp2/3p1bp1/q7/2r1P3/2N4Q/PPP1NPPP/2KR1R2 w - - 5 16 bm f2f4; id "G5_m12_MISTAKE";
-3r2k1/pp2pp2/1n1p1bp1/q7/2r1P3/2N4Q/PPP1NPPP/1K1R1R2 w - - 7 17 bm f2f4; id "G5_m13_MISTAKE";
-3r4/pp2ppk1/1n1p1bp1/q7/2r1P3/2N4Q/PPP1NPPP/1K1RR3 w - - 9 18 bm c3d5; id "G5_m14_MISTAKE";
-2r5/pp2ppk1/1n1p1bp1/q7/2r1P3/2NQ4/PPP1NPPP/1K1RR3 w - - 11 19 bm e4e5; id "G5_m15_MISTAKE";
+8/6RP/5k2/8/7q/5KN1/5P2/8 w - - 28 135 bm f3g2; id "G1_m131_MISTAKE";
+1r3rk1/2p3p1/2npp1qp/p1n1p3/Pp2P3/2PPPNNP/1PQ3PK/R4R2 b - - 1 20 bm b4c3; id "G2_m16_MISTAKE";
+5rk1/2q4n/4p3/6pN/4P2p/1pP1P2P/1P2Q1P1/3R2K1 b - - 3 38 bm c7a7; id "G2_m34_MISTAKE";
+8/pp2k2p/b4R2/R2P4/8/2K5/P7/7r w - - 6 40 bm f6e6; id "G3_m36_MISTAKE";
+2R5/pp6/3k4/3P3K/6r1/7b/P4R2/8 w - - 1 59 bm f2f6; id "G3_m55_MISTAKE";
+r4r1k/bpp3p1/p1npN2p/P3pp2/2N1P2q/2PP1Q2/1PB2P2/R1B2K2 b - - 3 18 bm f8f7; id "G4_m14_MISTAKE";
+7k/1ppBn3/p2p1r2/P3p2p/2N1P3/2PP1pp1/1P1K1P1q/R5Q1 b - - 1 32 bm h2g2; id "G4_m28_BLUNDER";
