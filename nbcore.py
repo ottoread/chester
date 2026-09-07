@@ -445,7 +445,7 @@ def gen_moves(
     return n
 
 
-@njit(cache=False, nogil=True)
+@njit("boolean(int64[:, ::1], int8[:, ::1], int64, int64)", cache=False, nogil=True)
 def make_move_no_acc(pos: np.ndarray, mb: np.ndarray, ply: int, move: int) -> bool:
     """Copy-make: write the position after `move` into row ply+1. Returns legality."""
     nxt = ply + 1
@@ -564,7 +564,7 @@ def make_move_no_acc(pos: np.ndarray, mb: np.ndarray, ply: int, move: int) -> bo
     return not attacked(pos, nxt, king_sq, them)
 
 
-@njit(cache=False, nogil=True)
+@njit("boolean(int64[:, ::1], int8[:, ::1], int64, int64, int16[:, :, ::1])", cache=False, nogil=True)
 def make_move(pos: np.ndarray, mb: np.ndarray, ply: int, move: int, acc: np.ndarray) -> bool:
     if not make_move_no_acc(pos, mb, ply, move):
         return False
@@ -572,7 +572,7 @@ def make_move(pos: np.ndarray, mb: np.ndarray, ply: int, move: int, acc: np.ndar
     return True
 
 
-@njit(cache=False, nogil=True)
+@njit("void(int64[:, ::1], int8[:, ::1], int64, int16[:, :, ::1])", cache=False, nogil=True)
 def make_null(pos: np.ndarray, mb: np.ndarray, ply: int, acc: np.ndarray) -> None:
     nxt = ply + 1
     for i in range(P_WIDTH):

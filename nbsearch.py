@@ -58,12 +58,14 @@ MATE = 30_000
 MATE_BOUND = MATE - 1000
 INF = 32_000
 DRAW_SCORE = 0
+CONTEMPT = 35  # a repetition/fifty-move draw counts this much against us while we are not worse
+CONTEMPT_PHASE = 12  # no contempt once the material phase drops below this (24 = full board)
 
 FLAG_EXACT = 0
 FLAG_LOWER = 1
 FLAG_UPPER = 2
 
-TT_BITS = 22
+TT_BITS = 23  # 8M entries, 128 MB: the platform allows 2 GB
 TT_SIZE = 1 << TT_BITS
 TT_MASK = TT_SIZE - 1
 
@@ -75,6 +77,7 @@ C_ROOT_BEST = 3
 C_ROOT_COMPLETED = 4
 C_SELDEPTH = 5
 C_ROOT_SCORE = 6
+C_US = 7  # our colour in the game, for draw contempt
 
 # heur array rows (int32[3, 8192])
 H_HISTORY = 0  # side * 4096 + from * 64 + to
@@ -178,7 +181,7 @@ SIG_UPDATE_HISTORY = (
     f"void({_I2}, int64, {_I2}, {_I2}, int64, int64, int64, int64, {_M2}, {_C3}, int64, int64)"
 )
 SIG_QSEARCH = f"int64({_STATE}, int64, int64, int64)"
-SIG_NEGAMAX = f"int64({_STATE}, int64, int64, int64, int64, boolean, boolean)"
+SIG_NEGAMAX = f"int64({_STATE}, int64, int64, int64, int64, boolean, boolean, int64)"
 SIG_SEARCH_ROOT = f"int64({_STATE}, {_R1}, int64, int64, int64, int64)"
 
 # ---------------------------------------------------------------------------
@@ -211,7 +214,7 @@ def king_dist(a: int, b: int) -> int:
     return max(abs((a & 7) - (b & 7)), abs((a >> 3) - (b >> 3)))
 
 
-@njit(cache=False, nogil=True)
+@njit("int64(int64[:, ::1], int8[:, ::1], int64, int16[:, :, ::1])", cache=False, nogil=True)
 def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int, acc: np.ndarray) -> int:
     """Static evaluation from the side to move's point of view, in centipawns."""
     return evaluate_nnue(pos, mb, ply, acc)
@@ -739,6 +742,18 @@ def is_repetition(pos: np.ndarray, ply: int, hist_keys: np.ndarray, n_hist: int)
 # ---------------------------------------------------------------------------
 
 
+@njit("int64(int64[:, ::1], int64, int64[::1])", cache=False, nogil=True)
+def draw_value(pos: np.ndarray, ply: int, ctrl: np.ndarray) -> int:
+    """Score of a repetition/fifty-move draw from the side to move's view.
+
+    Asymmetric contempt: while our last root score is not negative and there is still
+    material to play for, a draw counts against us so we keep pressing; when we are worse
+    a draw is a full 0, so perpetuals and fortress swindles stay attractive."""
+    if pos[ply, P_PHASE] < CONTEMPT_PHASE or ctrl[C_ROOT_SCORE] < 0:
+        return DRAW_SCORE
+    return -CONTEMPT if pos[ply, P_SIDE] == ctrl[C_US] else CONTEMPT
+
+
 @njit(SIG_QSEARCH, cache=False, nogil=True)
 def qsearch(
     pos: np.ndarray,
@@ -767,7 +782,7 @@ def qsearch(
     if ply >= MAX_PLY - 2:
         return evaluate(pos, mb, ply, acc)
     if pos[ply, P_HALFMOVE] >= 100 or is_repetition(pos, ply, hist_keys, n_hist):
-        return DRAW_SCORE
+        return draw_value(pos, ply, ctrl)
 
     key = pos[ply, P_KEY]
     idx = key & TT_MASK
@@ -889,6 +904,7 @@ def negamax(
     beta: int,
     is_pv: bool,
     can_null: bool,
+    excluded: int,
 ) -> int:
     ctrl[C_NODES] += 1
     if (ctrl[C_NODES] & 2047) == 0 and ctrl[C_STOP] != 0:
@@ -921,7 +937,7 @@ def negamax(
         )
 
     if pos[ply, P_HALFMOVE] >= 100 or is_repetition(pos, ply, hist_keys, n_hist):
-        return DRAW_SCORE
+        return draw_value(pos, ply, ctrl)
 
     # Mate distance pruning
     if alpha < -MATE + ply:
@@ -937,6 +953,7 @@ def negamax(
     tt_eval = -INF
     tt_score = 0
     tt_flag = -1
+    tt_depth = 0
     if tt_key[idx] == key and tt_data[idx] != 0:
         d = tt_data[idx]
         tt_move = d & 0x3FFFF
@@ -947,6 +964,7 @@ def negamax(
         if (
             tt_depth >= depth
             and not is_pv
+            and excluded == 0
             and (
                 tt_flag == FLAG_EXACT
                 or (tt_flag == FLAG_LOWER and tt_score >= beta)
@@ -961,6 +979,7 @@ def negamax(
     null_true = can_null or not can_null  # noqa: SIM221
     null_false = can_null and not can_null  # noqa: SIM220
     pv_true = is_pv or not is_pv  # noqa: SIM221
+    no_excl = excluded - excluded
 
     if checked:
         static_eval = -INF
@@ -976,7 +995,7 @@ def negamax(
         improving = ply >= 2 and static_eval > stack[ply - 2, S_EVAL]
     stack[ply, S_EVAL] = static_eval
 
-    if not is_pv and not checked and abs(beta) < MATE_BOUND:
+    if not is_pv and not checked and abs(beta) < MATE_BOUND and excluded == 0:
         # Reverse futility pruning
         if depth <= 7 and static_eval - (80 * depth - (40 if improving else 0)) >= beta:
             return static_eval
@@ -1032,6 +1051,7 @@ def negamax(
                 -beta + 1,
                 pv_false,
                 null_false,
+                no_excl,
             )
             if ctrl[C_ABORTED] != 0:
                 return 0
@@ -1041,6 +1061,46 @@ def negamax(
     # Internal iterative reduction
     if tt_move == 0 and depth >= 4:
         depth -= 1
+
+    # Singular extension: is the table move the only move that holds its score?
+    extension = 0
+    if (
+        excluded == 0
+        and depth >= 8
+        and tt_move != 0
+        and tt_flag != FLAG_UPPER
+        and tt_depth >= depth - 3
+        and abs(tt_score) < MATE_BOUND
+    ):
+        s_beta = tt_score - 2 * depth
+        s_score = negamax(
+            pos,
+            mb,
+            moves,
+            scores,
+            tt_key,
+            tt_data,
+            heur,
+            stack,
+            hist_keys,
+            n_hist,
+            ctrl,
+            cont,
+            acc,
+            ply,
+            (depth - 1) // 2,
+            s_beta - 1,
+            s_beta,
+            pv_false,
+            null_false,
+            tt_move,
+        )
+        if ctrl[C_ABORTED] != 0:
+            return 0
+        if s_score < s_beta:
+            extension = 1
+        elif s_beta >= beta:
+            return s_beta
 
     side = pos[ply, P_SIDE]
     prev_move = stack[ply - 1, S_MOVE] if ply > 0 else 0
@@ -1059,6 +1119,8 @@ def negamax(
 
     for i in range(n):
         m = pick_move(moves, scores, ply, i, n)
+        if m == excluded:
+            continue
         flag = (m >> 15) & 7
         promo = (m >> 12) & 7
         is_capture = flag in (FLAG_CAPTURE, FLAG_EP)
@@ -1082,6 +1144,8 @@ def negamax(
         stack[ply, S_MOVE] = m
         stack[ply, S_PT] = mb[ply, m & 63] * 64 + ((m >> 6) & 63)
         new_depth = depth - 1
+        if m == tt_move:
+            new_depth += extension
         if searched == 0:
             score = -negamax(
                 pos,
@@ -1103,6 +1167,7 @@ def negamax(
                 -alpha,
                 is_pv,
                 null_true,
+                no_excl,
             )
         else:
             reduction = 0
@@ -1145,6 +1210,7 @@ def negamax(
                 -alpha,
                 pv_false,
                 null_true,
+                no_excl,
             )
             if reduction > 0 and score > alpha and ctrl[C_ABORTED] == 0:
                 score = -negamax(
@@ -1167,6 +1233,7 @@ def negamax(
                     -alpha,
                     pv_false,
                     null_true,
+                    no_excl,
                 )
             if is_pv and score > alpha and score < beta and ctrl[C_ABORTED] == 0:
                 score = -negamax(
@@ -1189,6 +1256,7 @@ def negamax(
                     -alpha,
                     pv_true,
                     null_true,
+                    no_excl,
                 )
         if ctrl[C_ABORTED] != 0:
             return 0
@@ -1225,9 +1293,10 @@ def negamax(
         flag = FLAG_LOWER
     elif best_score <= original_alpha:
         flag = FLAG_UPPER
-    tt_store(
-        tt_key, tt_data, key, best_move, score_to_tt(best_score, ply), static_eval, depth, flag
-    )
+    if excluded == 0:
+        tt_store(
+            tt_key, tt_data, key, best_move, score_to_tt(best_score, ply), static_eval, depth, flag
+        )
     return best_score
 
 
@@ -1255,6 +1324,7 @@ def search_root(
     """Search the root moves in the given order. Records best move and progress in ctrl."""
     ctrl[C_ABORTED] = 0
     ctrl[C_ROOT_COMPLETED] = 0
+    zero_excl = n_root - n_root
     ctrl[C_ROOT_BEST] = 0
     checked = in_check(pos, 0)
     stack[0, S_EVAL] = -INF if checked else evaluate(pos, mb, 0, acc)
@@ -1290,6 +1360,7 @@ def search_root(
                 -alpha,
                 yes,
                 yes,
+                zero_excl,
             )
         else:
             score = -negamax(
@@ -1312,6 +1383,7 @@ def search_root(
                 -alpha,
                 no,
                 yes,
+                zero_excl,
             )
             if ctrl[C_ABORTED] == 0 and score > alpha and score < beta:
                 score = -negamax(
@@ -1334,6 +1406,7 @@ def search_root(
                     -alpha,
                     yes,
                     yes,
+                    zero_excl,
                 )
         if ctrl[C_ABORTED] != 0:
             return best_score

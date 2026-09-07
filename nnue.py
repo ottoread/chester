@@ -24,7 +24,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from numba import njit
+from numba import njit, types
 
 
 def i64(v: int) -> int:
@@ -227,12 +227,39 @@ def feature_index(pov: int, ksq: int, piece: int, sq: int) -> int:
     return int(k_bucket * 704 + p_idx * 64 + o_sq)
 
 
+
+# Explicit signatures: one compile per function, inside the init budget. Weight arrays reach
+# the jitted code as module globals, which numba types as read-only, so those take the
+# read-only variants; refresh_accumulator is also called from Python with writable arrays.
+_A2 = types.Array(types.int64, 2, "C")
+_M2 = types.Array(types.int8, 2, "C")
+_ACC = types.Array(types.int16, 3, "C")
+_W_RO = types.Array(types.int16, 2, "C", readonly=True)
+_B_RO = types.Array(types.int16, 1, "C", readonly=True)
+_W_RW = types.Array(types.int16, 2, "C")
+_B_RW = types.Array(types.int16, 1, "C")
+SIG_REFRESH = [
+    types.void(_A2, types.int64, types.int64, _ACC, _W_RO, _B_RO),
+    types.void(_A2, types.int64, types.int64, _ACC, _W_RW, _B_RW),
+]
+SIG_UPDATE = [
+    types.void(_A2, _M2, types.int64, types.int64, _ACC, _W_RO, _B_RO),
+    types.void(_A2, _M2, types.int64, types.int64, _ACC, _W_RW, _B_RW),
+]
+SIG_FORWARD = types.int64(
+    _ACC, types.int64, types.int64, types.int64, types.int64, types.int64,
+    types.Array(types.int8, 3, "C", readonly=True), types.Array(types.int32, 2, "C", readonly=True),
+    types.Array(types.int8, 3, "C", readonly=True), types.Array(types.int32, 2, "C", readonly=True),
+    types.Array(types.int8, 2, "C", readonly=True), types.Array(types.int32, 1, "C", readonly=True),
+)
+SIG_EVAL = types.int64(_A2, _M2, types.int64, _ACC)
+
 # ---------------------------------------------------------------------------
 # Accumulator Management (@njit(fastmath=True))
 # ---------------------------------------------------------------------------
 
 
-@njit(fastmath=True, nogil=True)
+@njit(SIG_REFRESH, nogil=True)
 def refresh_accumulator(
     pos: np.ndarray,
     ply: int,
@@ -258,7 +285,7 @@ def refresh_accumulator(
                 acc[ply, pov, k] += ft_weights[idx, k]
 
 
-@njit(fastmath=True, nogil=True)
+@njit(SIG_UPDATE, nogil=True)
 def update_accumulator(
     pos: np.ndarray,
     mb: np.ndarray,
@@ -366,7 +393,7 @@ def update_accumulator(
 # ---------------------------------------------------------------------------
 
 
-@njit(fastmath=True, nogil=True)
+@njit(SIG_FORWARD, nogil=True)
 def nnue_forward(
     acc: np.ndarray,
     ply: int,
@@ -477,10 +504,11 @@ def nnue_forward(
     # PSQT score: difference divided by 2 (perspective) and 16 (scaling)
     psqt_score = ((psqt_us_term - psqt_them_term) >> 1) >> 4
 
-    return int(ls_score + psqt_score)
+    # Rescaled to the centipawn scale the search margins assume (fit: x0.45 overall).
+    return int((ls_score + psqt_score) * 461) >> 10
 
 
-@njit(fastmath=True, nogil=True)
+@njit(SIG_EVAL, nogil=True)
 def evaluate_nnue(
     pos: np.ndarray,
     mb: np.ndarray,

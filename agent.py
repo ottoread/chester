@@ -198,15 +198,19 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
 
 
 def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]:
-    """Return (soft, hard) budgets in seconds."""
+    """Return (soft, hard) budgets in seconds.
+
+    The search stops at the first iteration boundary past 0.6 * soft, so it typically
+    spends about half of `soft`. The divisor below is chosen so that a 120 s + 0.5 s game
+    still has roughly 30 s left at move 50 and settles near 8 s, never hoarding time
+    the way a 1/28th share did (Round 29 ended with 38 s unused and a lost endgame).
+    """
     non_pawn = (board.occupied & ~board.pawns & ~board.kings).bit_count()
-    # Spend evenly: about a thirtieth of the clock per move on a full board, a little
-    # more once pieces come off, and never more than a fifth of what is left.
-    moves_to_go = max(22, 14 + non_pawn)
+    moves_to_go = max(12, 8 + non_pawn // 2)  # 15 on a full board, 12 in the endgame
     soft = time_left_ms / moves_to_go + min(0.7 * INCREMENT_MS, 0.1 * time_left_ms)
     soft = min(soft, time_left_ms * 0.2)
-    fraction = 0.3 if time_left_ms > 10000 else 0.2
-    hard = min(2.0 * soft, time_left_ms * fraction, time_left_ms - 150.0)
+    fraction = 0.25 if time_left_ms > 10000 else 0.2
+    hard = min(1.8 * soft, time_left_ms * fraction, time_left_ms - 150.0)
     if time_left_ms < 2000:
         # Emergency: the increment refills faster than this spends, so the clock recovers.
         hard = min(hard, time_left_ms * 0.15)
@@ -326,6 +330,7 @@ def numba_move(fen: str, time_left_ms: int) -> str:
         return "0000"
 
     core.set_fen(POS, MB, fen, ACC)
+    CTRL[search.C_US] = POS[0, core.P_SIDE]
     if n_hist < len(HIST_KEYS):
         HIST_KEYS[n_hist] = POS[0, core.P_KEY]
         n_hist += 1
