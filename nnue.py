@@ -63,8 +63,8 @@ KING_BUCKETS = np.array([
     -1, -1, -1, -1,  7,  6,  5,  4,
     -1, -1, -1, -1,  3,  2,  1,  0,
 ], dtype=np.int32)
-# fmt: on
-
+#cuts the board in half by flipping it if the king is on the left side, halving memory
+#JBGJBGJBGJBGJBGJBGJBGJBGJBGJGBJGBGJBGJBGJGBJGBGJBG
 # Map engine piece encoding (WP=0, WN=1, WB=2, WR=3, WQ=4, WK=5,
 #                            BP=6, BN=7, BB=8, BR=9, BQ=10, BK=11)
 # to HalfKAv2_hm 11-piece index:
@@ -74,25 +74,22 @@ KING_BUCKETS = np.array([
 PIECE_TO_CODE = np.array([
     [0, 2, 4, 6, 8, 10, 1, 3, 5, 7, 9, 10],  # White perspective
     [1, 3, 5, 7, 9, 10, 0, 2, 4, 6, 8, 10],  # Black perspective
-], dtype=np.int32)
+], dtype=np.int32)  # doesn't matter if you're white or black it turns it into friendly vs non friendly
 
-NUM_REAL_FEATURES = 22528  # 32 * 704
-L1_SIZE = 256
-NUM_BUCKETS = 8
+NUM_REAL_FEATURES = 22528  # 32 * 704  the number of possible king - piece positions as there are 32 possible king positions (half board) and 704 for any other piece
+L1_SIZE = 256  
+NUM_BUCKETS = 8 # each bucket is specialised to a different phase of the game
 
-# ---------------------------------------------------------------------------
 # Weight Storage & Dynamic Initialization
-# ---------------------------------------------------------------------------
 
 _HERE = Path(__file__).resolve().parent
 WEIGHTS_PATH = _HERE / "weights.npz"
 if not WEIGHTS_PATH.is_file() and (_HERE / "weights" / "weights.npz").is_file():
     WEIGHTS_PATH = _HERE / "weights" / "weights.npz"
-CKPT_PATH = _HERE / "last.ckpt"
+CKPT_PATH = _HERE / "last.ckpt"  #file paths
 
 
-def create_dummy_weights(path: Path | str | None = None) -> dict[str, np.ndarray]:
-    """Create deterministic dummy weights if no weights file exists."""
+def create_dummy_weights(path: Path | str | None = None) -> dict[str, np.ndarray]:  #dummy weights if no weight.npz found 
     rng = np.random.default_rng(20260906)
     weights: dict[str, np.ndarray] = {
         "ft_bias": rng.integers(-10, 10, size=256, dtype=np.int16),
