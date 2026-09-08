@@ -105,7 +105,7 @@ def create_dummy_weights(path: Path | str | None = None) -> dict[str, np.ndarray
         weights[f"b{b}_out_weight"] = rng.integers(-30, 30, size=(1, 128), dtype=np.int8)
 
     if path is not None:
-        np.savez_compressed(path, **weights)  # type: ignore[arg-type]
+        np.savez_compressed(path, **weights)  
     return weights
 
 
