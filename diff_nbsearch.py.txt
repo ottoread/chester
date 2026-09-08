@@ -1,0 +1,309 @@
+--- v4_2/nbsearch.py
++++ v4_3/nbsearch.py
+@@ -40,8 +40,11 @@
+     bishop_attacks,
+     bit,
+     gen_moves,
++    gen_quiets,
++    gives_check,
+     i64,
+     in_check,
++    is_pseudo_legal,
+     lsb,
+     make_move,
+     make_null,
+@@ -176,6 +179,11 @@
+ )
+ SIG_SCORE_MOVES = (
+     f"void({_A2}, {_M2}, int64, {_I2}, {_I2}, int64, int64, {_I2}, int64, {_C3}, int64, int64)"
++)
++SIG_SCORE_CAPTURES = f"void({_A2}, {_M2}, int64, {_I2}, {_I2}, int64, int64)"
++SIG_SCORE_QUIETS = (
++    f"void({_A2}, {_M2}, int64, {_I2}, {_I2}, int64, int64, int64, "
++    f"{_I2}, int64, {_C3}, int64, int64)"
+ )
+ SIG_UPDATE_HISTORY = (
+     f"void({_I2}, int64, {_I2}, {_I2}, int64, int64, int64, int64, {_M2}, {_C3}, int64, int64)"
+@@ -657,6 +665,89 @@
+             scores[ply, i] = sc
+ 
+ 
++@njit(SIG_SCORE_CAPTURES, cache=False, nogil=True)
++def score_captures(
++    pos: np.ndarray,
++    mb: np.ndarray,
++    ply: int,
++    moves: np.ndarray,
++    scores: np.ndarray,
++    n: int,
++    tt_move: int,
++) -> None:
++    for i in range(n):
++        m = moves[ply, i]
++        if m == tt_move:
++            scores[ply, i] = -INF
++            continue
++        frm = m & 63
++        to = (m >> 6) & 63
++        promo = (m >> 12) & 7
++        flag = (m >> 15) & 7
++        if flag == FLAG_CAPTURE or flag == FLAG_EP:  # noqa: SIM109
++            victim = mb[ply, to]
++            v = SEE_VAL[victim] if flag == FLAG_CAPTURE else 100
++            a = SEE_VAL[mb[ply, frm]]
++            mvv_lva = 10 * (MVV[victim] if flag == FLAG_CAPTURE else 1) - MVV[mb[ply, frm]]
++            if v >= a or promo == 4:
++                scores[ply, i] = SCORE_GOOD_CAPTURE + mvv_lva
++            else:
++                s = see(pos, mb, ply, m)
++                if s >= 0:
++                    scores[ply, i] = SCORE_GOOD_CAPTURE + mvv_lva
++                else:
++                    scores[ply, i] = SCORE_BAD_CAPTURE + s
++        elif promo == 4:
++            scores[ply, i] = SCORE_QUEEN_PROMO
++        else:
++            scores[ply, i] = SCORE_UNDERPROMO
++
++
++@njit(SIG_SCORE_QUIETS, cache=False, nogil=True)
++def score_quiets(
++    pos: np.ndarray,
++    mb: np.ndarray,
++    ply: int,
++    moves: np.ndarray,
++    scores: np.ndarray,
++    start: int,
++    end: int,
++    tt_move: int,
++    heur: np.ndarray,
++    prev_move: int,
++    cont: np.ndarray,
++    pt1: int,
++    pt2: int,
++) -> None:
++    side = pos[ply, P_SIDE]
++    k1 = heur[H_KILLER, ply * 2]
++    k2 = heur[H_KILLER, ply * 2 + 1]
++    counter = 0
++    if prev_move != 0:
++        counter = heur[H_COUNTER, side * 4096 + ((prev_move & 63) << 6) + ((prev_move >> 6) & 63)]
++    for i in range(start, end):
++        m = moves[ply, i]
++        if m == tt_move:
++            scores[ply, i] = -INF
++            continue
++        if m == k1:
++            scores[ply, i] = SCORE_KILLER1
++        elif m == k2:
++            scores[ply, i] = SCORE_KILLER2
++        elif m == counter:
++            scores[ply, i] = SCORE_COUNTER
++        else:
++            frm = m & 63
++            to = (m >> 6) & 63
++            idx2 = mb[ply, frm] * 64 + to
++            sc = heur[H_HISTORY, side * 4096 + (frm << 6) + to]
++            if pt1 >= 0:
++                sc += cont[0, pt1, idx2]
++            if pt2 >= 0:
++                sc += cont[1, pt2, idx2]
++            scores[ply, i] = sc
++
++
+ @njit("int64(int32[:, ::1], int32[:, ::1], int64, int64, int64)", cache=False, nogil=True)
+ def pick_move(moves: np.ndarray, scores: np.ndarray, ply: int, i: int, n: int) -> int:
+     """Selection sort step: bring the best remaining move to index i and return it."""
+@@ -831,10 +922,12 @@
+                 v = SEE_VAL[victim] if flag == FLAG_CAPTURE else 100
+                 if promo:
+                     v += 800
+-                if stand_pat + v + 120 <= alpha:
+-                    continue
+-                if scores[ply, i] < 0 and scores[ply, i] > SCORE_UNDERPROMO:
+-                    continue  # losing capture by SEE
++                is_check = gives_check(pos, mb, ply, m)
++                if not is_check:
++                    if stand_pat + v + 120 <= alpha:
++                        continue
++                    if scores[ply, i] < 0 and scores[ply, i] > SCORE_UNDERPROMO:
++                        continue  # losing capture by SEE
+             elif promo != 4:
+                 continue  # only queen promotions among the quiet moves
+         if not make_move(pos, mb, ply, m, acc):
+@@ -1104,8 +1197,6 @@
+     prev_move = stack[ply - 1, S_MOVE] if ply > 0 else 0
+     pt1 = stack[ply - 1, S_PT] if ply > 0 else -1
+     pt2 = stack[ply - 2, S_PT] if ply > 1 else -1
+-    n = gen_moves(pos, mb, ply, moves, False)
+-    score_moves(pos, mb, ply, moves, scores, n, tt_move, heur, prev_move, cont, pt1, pt2)
+ 
+     best_score = -INF
+     best_move = 0
+@@ -1115,27 +1206,125 @@
+     lmp_limit = LMP_LIMITS[1 if improving else 0, depth] if depth < 8 else 10000
+     futility = static_eval + 100 + 110 * depth
+ 
+-    for i in range(n):
+-        m = pick_move(moves, scores, ply, i, n)
+-        if m == excluded:
++    if checked:
++        moves_cnt = gen_moves(pos, mb, ply, moves, False)
++        score_moves(
++            pos, mb, ply, moves, scores, moves_cnt, tt_move, heur, prev_move, cont, pt1, pt2
++        )
++        stage = 99
++        moves_idx = 0
++    else:
++        stage = 0
++        moves_idx = 0
++        moves_cnt = 0
++    bad_caps_start = 0
++    start_quiets = 0
++
++    while True:
++        if stage == 0:
++            stage = 1
++            if (
++                tt_move != 0
++                and tt_move != excluded
++                and is_pseudo_legal(pos, mb, ply, tt_move)
++            ):
++                m = tt_move
++                move_score = SCORE_TT
++                moves[ply, 0] = tt_move
++                scores[ply, 0] = SCORE_TT
++            else:
++                continue
++        elif stage == 1:
++            moves_cnt = gen_moves(pos, mb, ply, moves, True)
++            score_captures(pos, mb, ply, moves, scores, moves_cnt, tt_move)
++            moves_idx = 0
++            stage = 2
+             continue
++        elif stage == 2:
++            if moves_idx < moves_cnt:
++                m = pick_move(moves, scores, ply, moves_idx, moves_cnt)
++                move_score = scores[ply, moves_idx]
++                if move_score < SCORE_QUEEN_PROMO:
++                    bad_caps_start = moves_idx
++                    stage = 3
++                    continue
++                moves_idx += 1
++                if m == tt_move or m == excluded:  # noqa: SIM109
++                    continue
++            else:
++                bad_caps_start = moves_cnt
++                stage = 3
++                continue
++        elif stage == 3:
++            start_quiets = moves_cnt
++            moves_cnt = gen_quiets(pos, mb, ply, moves, moves_cnt)
++            score_quiets(
++                pos,
++                mb,
++                ply,
++                moves,
++                scores,
++                start_quiets,
++                moves_cnt,
++                tt_move,
++                heur,
++                prev_move,
++                cont,
++                pt1,
++                pt2,
++            )
++            moves_idx = start_quiets
++            stage = 4
++            continue
++        elif stage == 4:
++            if moves_idx < moves_cnt:
++                m = pick_move(moves, scores, ply, moves_idx, moves_cnt)
++                move_score = scores[ply, moves_idx]
++                moves_idx += 1
++                if m == tt_move or m == excluded:  # noqa: SIM109
++                    continue
++            else:
++                moves_idx = bad_caps_start
++                moves_cnt = start_quiets
++                stage = 5
++                continue
++        elif stage == 5:
++            if moves_idx < moves_cnt:
++                m = pick_move(moves, scores, ply, moves_idx, moves_cnt)
++                move_score = scores[ply, moves_idx]
++                moves_idx += 1
++                if m == tt_move or m == excluded:  # noqa: SIM109
++                    continue
++            else:
++                break
++        elif stage == 99:
++            if moves_idx < moves_cnt:
++                m = pick_move(moves, scores, ply, moves_idx, moves_cnt)
++                move_score = scores[ply, moves_idx]
++                moves_idx += 1
++                if m == excluded:
++                    continue
++            else:
++                break
++
+         flag = (m >> 15) & 7
+         promo = (m >> 12) & 7
+         is_capture = flag in (FLAG_CAPTURE, FLAG_EP)
+         is_quiet = not is_capture and promo == 0
+-        move_score = scores[ply, i]
+ 
+         if searched > 0 and not is_pv and not checked and best_score > -MATE_BOUND:
+-            if is_quiet:
+-                if depth <= 4 and quiet_count >= lmp_limit:
+-                    continue
+-                if depth <= 4 and futility <= alpha:
+-                    continue
+-                if depth <= 2 and move_score < -3000 and move_score > SCORE_BAD_CAPTURE:
+-                    continue
+-            elif is_capture and move_score < 0 and move_score > SCORE_UNDERPROMO and depth <= 4:
+-                if (move_score - SCORE_BAD_CAPTURE) < -90 * depth:
+-                    continue
++            is_check = gives_check(pos, mb, ply, m)
++            if not is_check:
++                if is_quiet:
++                    if depth <= 4 and quiet_count >= lmp_limit:
++                        continue
++                    if depth <= 4 and futility <= alpha:
++                        continue
++                    if depth <= 2 and move_score < -3000 and move_score > SCORE_BAD_CAPTURE:
++                        continue
++                elif is_capture and move_score < 0 and move_score > SCORE_UNDERPROMO and depth <= 4:
++                    if (move_score - SCORE_BAD_CAPTURE) < -90 * depth:
++                        continue
+ 
+         if not make_move(pos, mb, ply, m, acc):
+             continue
+@@ -1179,11 +1368,11 @@
+                     if move_score >= SCORE_COUNTER and move_score <= SCORE_KILLER1:
+                         reduction -= 1
+                     if in_check(pos, ply + 1):
+-                        reduction -= 1
++                        reduction -= 2
+                     if move_score < SCORE_COUNTER:
+                         reduction -= max(-2, min(2, move_score // 8192))
+                 elif is_capture and move_score < 0 and move_score > SCORE_UNDERPROMO:
+-                    reduction = 1
++                    reduction = 0 if in_check(pos, ply + 1) else 1
+                 if reduction > new_depth - 1:
+                     reduction = new_depth - 1
+                 if reduction < 0:
+@@ -1278,8 +1467,11 @@
+                                 H_COUNTER,
+                                 side * 4096 + ((prev_move & 63) << 6) + ((prev_move >> 6) & 63),
+                             ] = m
++                        upto = (moves_idx - 1) if stage != 1 else 0
++                        if upto < 0:
++                            upto = 0
+                         update_history(
+-                            heur, side, moves, scores, ply, i, m, depth, mb, cont, pt1, pt2
++                            heur, side, moves, scores, ply, upto, m, depth, mb, cont, pt1, pt2
+                         )
+                     break
+ 

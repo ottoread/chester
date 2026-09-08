@@ -1,0 +1,110 @@
+{
+  "engine": "versions\\v4_3",
+  "init_seconds": 22.774859900000592,
+  "result": [
+    {
+      "move": 12,
+      "side": "b",
+      "played": "c8g4",
+      "reference": "c5d4",
+      "round": 65,
+      "fen": "rnbr2k1/p3ppbp/1p4p1/q1p5/3PP2P/2P1BN2/P2QBPP1/2R1K2R b K - 0 12",
+      "selected": "c8g4",
+      "score": -21,
+      "nodes": 1861632,
+      "seconds": 3.0145,
+      "nps": 617565
+    },
+    {
+      "move": 24,
+      "side": "b",
+      "played": "a6b6",
+      "reference": "b4a3",
+      "round": 65,
+      "fen": "1r4k1/p3p3/r4pp1/q1pPn3/PpP1PB2/2b4R/2Q2PP1/2RB1K2 b - a3 0 24",
+      "selected": "a6b6",
+      "score": 0,
+      "nodes": 1929216,
+      "seconds": 3.0065,
+      "nps": 641687
+    },
+    {
+      "move": 25,
+      "side": "b",
+      "played": "c3d4",
+      "reference": "b4b3",
+      "round": 65,
+      "fen": "1r4k1/p3p3/1r3pp1/q1pPn3/PpP1PB2/2b4R/4QPP1/2RB1K2 b - - 2 25",
+      "selected": "b4b3",
+      "score": -34,
+      "nodes": 1914880,
+      "seconds": 3.0068,
+      "nps": 636859
+    },
+    {
+      "move": 26,
+      "side": "b",
+      "played": "g8f7",
+      "reference": "a5a6",
+      "round": 65,
+      "fen": "1r4k1/p3p3/1r3pp1/q1pPn3/PpPbPB2/1B5R/4QPP1/2R2K2 b - - 4 26",
+      "selected": "b6a6",
+      "score": -140,
+      "nodes": 2037760,
+      "seconds": 3.0043,
+      "nps": 678271
+    },
+    {
+      "move": 18,
+      "side": "w",
+      "played": "f4g6",
+      "reference": "h2h3",
+      "round": 67,
+      "fen": "r1b1r1k1/1p1nqpb1/2n1p1pp/2pp4/p2P1N2/P1PBPNB1/1P2QPPP/3R2RK w - - 4 18",
+      "selected": "h2h3",
+      "score": 61,
+      "nodes": 1886208,
+      "seconds": 3.0087,
+      "nps": 626927
+    },
+    {
+      "move": 34,
+      "side": "w",
+      "played": "e2d3",
+      "reference": "g4h5",
+      "round": 67,
+      "fen": "5qk1/1prbn1b1/3Np2p/7n/p2P1rPB/P4P2/1P2Q2P/1B1R2RK w - - 1 34",
+      "selected": "g1g2",
+      "score": -50,
+      "nodes": 1867776,
+      "seconds": 3.0078,
+      "nps": 620978
+    },
+    {
+      "move": 39,
+      "side": "w",
+      "played": "b5e2",
+      "reference": "g3f4",
+      "round": 67,
+      "fen": "5qk1/1p4bn/2r1p2p/1Q1n4/p2P1rP1/P4PB1/1P5P/1B1R1R1K w - - 3 39",
+      "selected": "b5e2",
+      "score": -90,
+      "nodes": 1918976,
+      "seconds": 3.007,
+      "nps": 638179
+    },
+    {
+      "move": 42,
+      "side": "w",
+      "played": "f1e1",
+      "reference": "c2f2",
+      "round": 67,
+      "fen": "5qk1/1p3r1n/1r2pb1p/3n4/p2P2PP/P4PB1/1PQ5/1B1R1R1K w - - 3 42",
+      "selected": "f1e1",
+      "score": -148,
+      "nodes": 1880064,
+      "seconds": 3.006,
+      "nps": 625428
+    }
+  ]
+}

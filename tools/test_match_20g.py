@@ -1,4 +1,4 @@
-"""20-game match test between v4_2 Gemini and v4_1 at 120s + 0.5s."""
+"""20-game match test between v6 and v4_3 at 120s + 0.5s."""
 
 from __future__ import annotations
 
@@ -8,8 +8,11 @@ import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
+from typing import Any
 
-import chess
+# Ensure project root is in sys.path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from harness.referee import FAILED_TERMINATIONS, play_match
 from harness.rules import PLY_CAP
 from harness.sandbox import local
@@ -26,7 +29,7 @@ def play_one_game(
     base_ms: int,
     increment_ms: int,
     ply_cap: int,
-) -> dict:
+) -> dict[str, Any]:
     white_path, black_path = (agent_a, agent_b) if a_plays_white else (agent_b, agent_a)
     white_name = agent_a.name if a_plays_white else agent_b.name
     black_name = agent_b.name if a_plays_white else agent_a.name
@@ -104,13 +107,13 @@ def elo_estimate(wins: int, draws: int, losses: int) -> tuple[float, float]:
 
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
-    agent_a = root / "versions" / "v4_2 Gemini"
-    agent_b = root / "versions" / "v4_1"
+    agent_a = root / "versions" / "v6"
+    agent_b = root / "versions" / "v4_3"
     num_games = 20
     base_ms = 120_000
     increment_ms = 500
-    workers = 10
-    pgn_path = root / "match_20g_v4_2_vs_v4_1.pgn"
+    workers = 20
+    pgn_path = root / "match_20g_v6_vs_v4_3.pgn"
 
     os.environ["CHESSATHON_INCREMENT_MS"] = str(increment_ms)
 
@@ -133,12 +136,13 @@ def main() -> None:
         ))
 
     print(f"=== Starting 20-Game Match: {agent_a.name} vs {agent_b.name} ===", flush=True)
-    print(f"Time Control: {base_ms / 1000:.0f}s + {increment_ms / 1000:.1f}s | Workers: {workers}", flush=True)
+    tc_desc = f"{base_ms / 1000:.0f}s + {increment_ms / 1000:.1f}s | Workers: {workers}"
+    print(f"Time Control: {tc_desc}", flush=True)
     print(f"PGN Destination: {pgn_path}\n", flush=True)
 
     wins = draws = losses = 0
     terminations: dict[str, int] = {}
-    completed_games: list[dict] = []
+    completed_games: list[dict[str, Any]] = []
     start_time = time.monotonic()
 
     # Clear previous pgn if any
@@ -158,18 +162,24 @@ def main() -> None:
                 res_str = "DRAW (1/2-1/2)"
             elif res["a_is_winner"]:
                 wins += 1
-                res_str = f"WIN {agent_a.name} (1-0)" if res["a_plays_white"] else f"WIN {agent_a.name} (0-1)"
+                tag = "(1-0)" if res["a_plays_white"] else "(0-1)"
+                res_str = f"WIN {agent_a.name} {tag}"
             else:
                 losses += 1
-                res_str = f"WIN {agent_b.name} (1-0)" if not res["a_plays_white"] else f"WIN {agent_b.name} (0-1)"
+                tag = "(1-0)" if not res["a_plays_white"] else "(0-1)"
+                res_str = f"WIN {agent_b.name} {tag}"
 
             side_str = "White" if res["a_plays_white"] else "Black"
+            g_idx = res["game_idx"]
+            op_idx = res["opening_idx"]
+            dur = res["duration"]
             print(
-                f"[Finish {done_count:2d}/{num_games}] Game {res['game_idx']:2d} (Op #{res['opening_idx']}): "
-                f"{agent_a.name} ({side_str}) vs {agent_b.name} -> {res_str} by {term} in {res['duration']:.1f}s",
+                f"[Finish {done_count:2d}/{num_games}] Game {g_idx:2d} (Op #{op_idx}): "
+                f"{agent_a.name} ({side_str}) vs {agent_b.name} -> "
+                f"{res_str} by {term} in {dur:.1f}s",
                 flush=True,
             )
-            print(f"       Running score for {agent_a.name}: +{wins} ={draws} -{losses}", flush=True)
+            print(f"       Score for {agent_a.name}: +{wins} ={draws} -{losses}", flush=True)
 
             # Write PGN incrementally
             with pgn_path.open("a", encoding="utf-8") as f:
@@ -186,7 +196,8 @@ def main() -> None:
     print(f"Score for {agent_a.name}: {wins}W - {draws}D - {losses}L ({score_pct:.1%})", flush=True)
     print(f"Performance: Elo {elo:+.0f} ± {margin:.0f}", flush=True)
     print(f"Total Match Duration: {elapsed / 60:.1f} minutes", flush=True)
-    print("Terminations: " + ", ".join(f"{k}: {v}" for k, v in sorted(terminations.items())), flush=True)
+    term_str = ", ".join(f"{k}: {v}" for k, v in sorted(terminations.items()))
+    print(f"Terminations: {term_str}", flush=True)
     print("=" * 60 + "\n", flush=True)
 
     failed = {k: v for k, v in terminations.items() if k in FAILED_TERMINATIONS}

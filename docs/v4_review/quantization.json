@@ -1,0 +1,130 @@
+{
+  "summary": {
+    "positions": 1500,
+    "mean_signed_cp": -0.12333333333333334,
+    "mean_absolute_cp": 1.818,
+    "max_absolute_cp": 10
+  },
+  "largest_differences": [
+    {
+      "fen": "4kn1r/8/B3r3/2p1pP1p/P2pK2P/QP4P1/2P2P2/3RN2R b - - 3 41",
+      "engine": -1682,
+      "trainer_order": -1672,
+      "difference": -10
+    },
+    {
+      "fen": "8/6r1/1p1k4/1Pp4P/4r3/1Q1B4/1R6/1K6 w - - 14 72",
+      "engine": 1171,
+      "trainer_order": 1163,
+      "difference": 8
+    },
+    {
+      "fen": "5rk1/3nR3/rpQ1p3/p5B1/2p5/Pp6/5b2/6RK w - - 3 55",
+      "engine": 835,
+      "trainer_order": 827,
+      "difference": 8
+    },
+    {
+      "fen": "rnb2knr/5p2/p1p3pp/1R1p4/PqP4P/BP6/3PPbPN/RNQ1KB2 w Q - 0 15",
+      "engine": 388,
+      "trainer_order": 396,
+      "difference": -8
+    },
+    {
+      "fen": "6bk/8/1p2Q3/4b1rp/R2P1PP1/3P4/2K5/7B w - - 9 68",
+      "engine": 1009,
+      "trainer_order": 1001,
+      "difference": 8
+    },
+    {
+      "fen": "4bbr1/6p1/3nP3/p4P1K/1P5P/2pk4/8/R2B4 w - - 1 58",
+      "engine": -732,
+      "trainer_order": -724,
+      "difference": -8
+    },
+    {
+      "fen": "2b5/1p1pkp2/r1n3rp/pPp3P1/P1Pbp2n/2N1B2P/R2KP3/3Q1BNR b - - 3 18",
+      "engine": -904,
+      "trainer_order": -911,
+      "difference": 7
+    },
+    {
+      "fen": "8/3r4/1p6/1Ppk3P/5r2/4Q2B/1R6/K7 w - - 2 66",
+      "engine": 1266,
+      "trainer_order": 1259,
+      "difference": 7
+    },
+    {
+      "fen": "8/6r1/1p1k4/1Pp4P/r7/1Q1B4/1R6/2K5 w - - 16 73",
+      "engine": 886,
+      "trainer_order": 879,
+      "difference": 7
+    },
+    {
+      "fen": "6k1/B7/2r5/p7/Q1p5/Pp5K/6r1/6R1 w - - 5 69",
+      "engine": 953,
+      "trainer_order": 946,
+      "difference": 7
+    },
+    {
+      "fen": "5k2/B7/2r5/p7/Q1p3r1/Pp5K/8/3R4 w - - 9 71",
+      "engine": 736,
+      "trainer_order": 729,
+      "difference": 7
+    },
+    {
+      "fen": "7k/4n3/1p6/rn1b1Q1p/3P2Pb/5P2/R2P2B1/3KR3 b - - 13 52",
+      "engine": -494,
+      "trainer_order": -501,
+      "difference": 7
+    },
+    {
+      "fen": "rnk5/1b1pn3/4p1p1/ppP1bpB1/R2pP3/1P3p1r/1N3P1P/4KB1R w - - 0 24",
+      "engine": -996,
+      "trainer_order": -1003,
+      "difference": 7
+    },
+    {
+      "fen": "4r3/2B5/2n1p3/pbP2kp1/P2p2P1/5p2/7P/1K1N3R b - - 0 49",
+      "engine": 606,
+      "trainer_order": 613,
+      "difference": -7
+    },
+    {
+      "fen": "1rRb2n1/pb4p1/P4p2/2P1pP1q/R1p1k3/8/1Pr2P1P/1N2KB2 w - - 4 31",
+      "engine": -537,
+      "trainer_order": -530,
+      "difference": -7
+    },
+    {
+      "fen": "r4k1r/pb4pp/3pnn2/1pp1pp2/PbB1P3/BP4PP/2PNNP2/R2QK2R w Q - 4 19",
+      "engine": 949,
+      "trainer_order": 955,
+      "difference": -6
+    },
+    {
+      "fen": "5k1r/8/3r2n1/2p1pP1p/P1BpK2P/QP4P1/2P2PN1/3R2R1 b - - 9 44",
+      "engine": -2020,
+      "trainer_order": -2014,
+      "difference": -6
+    },
+    {
+      "fen": "rn2k2r/4b2P/3p2qn/p1p5/b4p2/PP1PPK1N/1B2B3/RN1R4 w - - 2 31",
+      "engine": -668,
+      "trainer_order": -662,
+      "difference": -6
+    },
+    {
+      "fen": "r6B/1n3kb1/3Pr3/p7/PN2P3/R5B1/4NK2/5B2 b - - 2 60",
+      "engine": -569,
+      "trainer_order": -563,
+      "difference": -6
+    },
+    {
+      "fen": "4k3/1n1r1b2/2r2p2/2n5/4P1p1/2P2P2/4K1p1/3N3R w - - 0 52",
+      "engine": -1118,
+      "trainer_order": -1112,
+      "difference": -6
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "engine": "versions\\v4_4",
+  "init_seconds": 23.23890180000126,
+  "result": [
+    {
+      "move": 34,
+      "side": "w",
+      "played": "e2d3",
+      "reference": "g4h5",
+      "round": 67,
+      "fen": "5qk1/1prbn1b1/3Np2p/7n/p2P1rPB/P4P2/1P2Q2P/1B1R2RK w - - 1 34",
+      "selected": "h4e7",
+      "score": -40,
+      "nodes": 4665344,
+      "seconds": 8.0047,
+      "nps": 582826
+    },
+    {
+      "move": 42,
+      "side": "w",
+      "played": "f1e1",
+      "reference": "c2f2",
+      "round": 67,
+      "fen": "5qk1/1p3r1n/1r2pb1p/3n4/p2P2PP/P4PB1/1PQ5/1B1R1R1K w - - 3 42",
+      "selected": "f1e1",
+      "score": -146,
+      "nodes": 4747264,
+      "seconds": 8.0194,
+      "nps": 591972
+    }
+  ]
+}

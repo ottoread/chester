@@ -1,0 +1,334 @@
+{
+  "engine": {
+    "name": "Stockfish 19",
+    "author": "the Stockfish developers (see AUTHORS file)"
+  },
+  "nodes_per_position": 1000000,
+  "positions": [
+    {
+      "round": 65,
+      "move": 12,
+      "fen": "rnbr2k1/p3ppbp/1p4p1/q1p5/3PP2P/2P1BN2/P2QBPP1/2R1K2R b K - 0 12",
+      "played": "c8g4",
+      "reference": "c5d4",
+      "baseline": "c8g4",
+      "candidate": "c8g4",
+      "scores": {
+        "c5d4": {
+          "cp": -9,
+          "depth": 20,
+          "pv": [
+            "c5d4",
+            "c3d4"
+          ]
+        },
+        "c8g4": {
+          "cp": -109,
+          "depth": 20,
+          "pv": [
+            "c8g4",
+            "h4h5",
+            "c5d4",
+            "h5g6",
+            "h7g6",
+            "c3d4",
+            "a5d2",
+            "e1d2"
+          ]
+        }
+      }
+    },
+    {
+      "round": 65,
+      "move": 24,
+      "fen": "1r4k1/p3p3/r4pp1/q1pPn3/PpP1PB2/2b4R/2Q2PP1/2RB1K2 b - a3 0 24",
+      "played": "a6b6",
+      "reference": "b4a3",
+      "baseline": "a6b6",
+      "candidate": "a6b6",
+      "scores": {
+        "b4a3": {
+          "cp": -22,
+          "depth": 19,
+          "pv": [
+            "b4a3",
+            "c2c3",
+            "a5c3",
+            "h3c3",
+            "a3a2",
+            "c1a1",
+            "b8b1",
+            "c3c1"
+          ]
+        },
+        "a6b6": {
+          "cp": -119,
+          "depth": 19,
+          "pv": [
+            "a6b6"
+          ]
+        }
+      }
+    },
+    {
+      "round": 65,
+      "move": 25,
+      "fen": "1r4k1/p3p3/1r3pp1/q1pPn3/PpP1PB2/2b4R/4QPP1/2RB1K2 b - - 2 25",
+      "played": "c3d4",
+      "reference": "b4b3",
+      "baseline": "b4b3",
+      "candidate": "b4b3",
+      "scores": {
+        "b4b3": {
+          "cp": -15,
+          "depth": 18,
+          "pv": [
+            "b4b3",
+            "c1b1"
+          ]
+        },
+        "c3d4": {
+          "cp": -332,
+          "depth": 17,
+          "pv": [
+            "c3d4",
+            "d1b3",
+            "b8e8",
+            "g2g3",
+            "g8g7",
+            "f4h6",
+            "g7f7",
+            "h6e3"
+          ]
+        }
+      }
+    },
+    {
+      "round": 65,
+      "move": 26,
+      "fen": "1r4k1/p3p3/1r3pp1/q1pPn3/PpPbPB2/1B5R/4QPP1/2R2K2 b - - 4 26",
+      "played": "g8f7",
+      "reference": "a5a6",
+      "baseline": "b6a6",
+      "candidate": "a7a6",
+      "scores": {
+        "g8f7": {
+          "cp": -341,
+          "depth": 15,
+          "pv": [
+            "g8f7",
+            "f4e3",
+            "d4e3",
+            "e2e3",
+            "g6g5",
+            "h3h7",
+            "f7e8",
+            "d5d6"
+          ]
+        },
+        "a5a6": {
+          "cp": -396,
+          "depth": 15,
+          "pv": [
+            "a5a6",
+            "f4e3",
+            "d4e3",
+            "e2e3",
+            "g6g5",
+            "f1g1",
+            "a6c8",
+            "f2f4"
+          ]
+        },
+        "a7a6": {
+          "cp": -405,
+          "depth": 15,
+          "pv": [
+            "a7a6",
+            "g2g3",
+            "g8f7",
+            "f1g2",
+            "b8g8",
+            "h3h7",
+            "g8g7",
+            "c1h1"
+          ]
+        },
+        "b6a6": {
+          "cp": -458,
+          "depth": 15,
+          "pv": [
+            "b6a6",
+            "f4e3"
+          ]
+        }
+      }
+    },
+    {
+      "round": 67,
+      "move": 18,
+      "fen": "r1b1r1k1/1p1nqpb1/2n1p1pp/2pp4/p2P1N2/P1PBPNB1/1P2QPPP/3R2RK w - - 4 18",
+      "played": "f4g6",
+      "reference": "h2h3",
+      "baseline": "h2h3",
+      "candidate": "h2h3",
+      "scores": {
+        "h2h3": {
+          "cp": 40,
+          "depth": 18,
+          "pv": [
+            "h2h3",
+            "a8a5"
+          ]
+        },
+        "f4g6": {
+          "cp": -16,
+          "depth": 17,
+          "pv": [
+            "f4g6",
+            "f7g6",
+            "d3g6",
+            "e8f8",
+            "g6b1",
+            "f8f7",
+            "b1g6",
+            "b7b6"
+          ]
+        }
+      }
+    },
+    {
+      "round": 67,
+      "move": 34,
+      "fen": "5qk1/1prbn1b1/3Np2p/7n/p2P1rPB/P4P2/1P2Q2P/1B1R2RK w - - 1 34",
+      "played": "e2d3",
+      "reference": "g4h5",
+      "baseline": "g1g2",
+      "candidate": "h4e7",
+      "scores": {
+        "g4h5": {
+          "cp": 0,
+          "depth": 15,
+          "pv": [
+            "g4h5",
+            "f4h4",
+            "g1g7",
+            "f8g7",
+            "d1g1",
+            "g7g1",
+            "h1g1",
+            "c7c1"
+          ]
+        },
+        "e2d3": {
+          "cp": -54,
+          "depth": 15,
+          "pv": [
+            "e2d3",
+            "h5f6",
+            "h4g3",
+            "e7d5",
+            "d6b5",
+            "c7c8",
+            "b5c3",
+            "d7c6"
+          ]
+        },
+        "h4e7": {
+          "cp": -92,
+          "depth": 15,
+          "pv": [
+            "h4e7",
+            "f8e7"
+          ]
+        },
+        "g1g2": {
+          "cp": -58,
+          "depth": 14,
+          "pv": [
+            "g1g2",
+            "h5f6",
+            "g4g5",
+            "f6h5",
+            "g5h6",
+            "f4h4",
+            "d1g1",
+            "f8f4"
+          ]
+        }
+      }
+    },
+    {
+      "round": 67,
+      "move": 39,
+      "fen": "5qk1/1p4bn/2r1p2p/1Q1n4/p2P1rP1/P4PB1/1P5P/1B1R1R1K w - - 3 39",
+      "played": "b5e2",
+      "reference": "g3f4",
+      "baseline": "b5e2",
+      "candidate": "b5e2",
+      "scores": {
+        "g3f4": {
+          "cp": -76,
+          "depth": 19,
+          "pv": [
+            "g3f4",
+            "f8f4"
+          ]
+        },
+        "b5e2": {
+          "cp": -147,
+          "depth": 18,
+          "pv": [
+            "b5e2",
+            "f4f7",
+            "h2h4",
+            "f8d8",
+            "f3f4",
+            "h7f8",
+            "f4f5",
+            "e6f5"
+          ]
+        }
+      }
+    },
+    {
+      "round": 67,
+      "move": 42,
+      "fen": "5qk1/1p3r1n/1r2pb1p/3n4/p2P2PP/P4PB1/1PQ5/1B1R1R1K w - - 3 42",
+      "played": "f1e1",
+      "reference": "c2f2",
+      "baseline": "f1e1",
+      "candidate": "f1e1",
+      "scores": {
+        "c2f2": {
+          "cp": -208,
+          "depth": 18,
+          "pv": [
+            "c2f2",
+            "f6e7",
+            "g3e5",
+            "e7d6",
+            "b1g6",
+            "f7c7",
+            "f3f4",
+            "b6b3"
+          ]
+        },
+        "f1e1": {
+          "cp": -322,
+          "depth": 18,
+          "pv": [
+            "f1e1",
+            "f6d8",
+            "d1d2",
+            "d8c7",
+            "g3e5",
+            "c7e5",
+            "d4e5",
+            "b6b3"
+          ]
+        }
+      }
+    }
+  ]
+}

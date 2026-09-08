@@ -1,0 +1,347 @@
+--- v4_2/nbcore.py
++++ v4_3/nbcore.py
+@@ -284,6 +284,68 @@
+     return attacked(pos, ply, king_sq, 1 - side)
+ 
+ 
++@njit("boolean(int64[:, ::1], int8[:, ::1], int64, int64)", cache=False, nogil=True)
++def gives_check(pos: np.ndarray, mb: np.ndarray, ply: int, move: int) -> bool:
++    """Fast test whether move at pos[ply] gives check to the enemy king."""
++    side = pos[ply, P_SIDE]
++    them = 1 - side
++    enemy_king_sq = lsb(pos[ply, 6 * them + 5])
++    frm = move & 63
++    to = (move >> 6) & 63
++    flag = (move >> 15) & 7
++    promo = (move >> 12) & 7
++    piece = mb[ply, frm]
++    pt = piece - 6 * side
++
++    check_pt = promo if promo != 0 else pt
++    occ = (pos[ply, P_OCC] ^ bit(frm)) | bit(to)
++    if flag == FLAG_EP:
++        cap_sq = to - 8 if side == WHITE else to + 8
++        occ ^= bit(cap_sq)
++    elif flag == FLAG_CASTLE:
++        if to == 6:  # White O-O: rook 7 -> 5
++            occ = (occ ^ bit(7)) | bit(5)
++            if rook_attacks(5, occ) & bit(enemy_king_sq):
++                return True
++        elif to == 2:  # White O-O-O: rook 0 -> 3
++            occ = (occ ^ bit(0)) | bit(3)
++            if rook_attacks(3, occ) & bit(enemy_king_sq):
++                return True
++        elif to == 62:  # Black O-O: rook 63 -> 61
++            occ = (occ ^ bit(63)) | bit(61)
++            if rook_attacks(61, occ) & bit(enemy_king_sq):
++                return True
++        elif to == 58:  # Black O-O-O: rook 56 -> 59
++            occ = (occ ^ bit(56)) | bit(59)
++            if rook_attacks(59, occ) & bit(enemy_king_sq):
++                return True
++
++    # 1. Direct check from destination
++    if check_pt == 0:
++        if PAWN_ATT[side, to] & bit(enemy_king_sq):
++            return True
++    elif check_pt == 1:
++        if KNIGHT_ATT[to] & bit(enemy_king_sq):
++            return True
++    elif check_pt == 2:
++        if bishop_attacks(to, occ) & bit(enemy_king_sq):
++            return True
++    elif check_pt == 3:
++        if rook_attacks(to, occ) & bit(enemy_king_sq):
++            return True
++    elif check_pt == 4 and ((bishop_attacks(to, occ) | rook_attacks(to, occ)) & bit(enemy_king_sq)):
++        return True
++
++    # 2. Discovered check: did moving frm open a line to enemy_king_sq?
++    base = 6 * side
++    diag_sliders = (pos[ply, base + 2] | pos[ply, base + 4]) & ~bit(frm)
++    if diag_sliders and (bishop_attacks(enemy_king_sq, occ) & diag_sliders):
++        return True
++
++    orth_sliders = (pos[ply, base + 3] | pos[ply, base + 4]) & ~bit(frm)
++    return bool(orth_sliders and (rook_attacks(enemy_king_sq, occ) & orth_sliders))
++
++
+ @njit("int64(int64, int64, int64, int64)", cache=False, nogil=True)
+ def encode(frm: int, to: int, promo: int, flag: int) -> int:
+     return frm | (to << 6) | (promo << 12) | (flag << 15)
+@@ -443,6 +505,275 @@
+                 row[n] = encode(60, 58, 0, FLAG_CASTLE)
+                 n += 1
+     return n
++
++
++@njit("int64(int64[:, ::1], int8[:, ::1], int64, int32[:, ::1], int64)", cache=False, nogil=True)
++def gen_quiets(
++    pos: np.ndarray, mb: np.ndarray, ply: int, moves: np.ndarray, start_idx: int
++) -> int:
++    """Generate quiet (non-capture, non-promotion) moves starting at index `start_idx`."""
++    side = pos[ply, P_SIDE]
++    base = 6 * side
++    occ = pos[ply, P_OCC]
++    empty = ~occ
++    n = start_idx
++    row = moves[ply]
++
++    # Pawns (non-promotions, single & double)
++    pawns = pos[ply, base]
++    if side == WHITE:
++        single = ((pawns << 8) & empty) & BB_ALL
++        promo_rank = RANK_8
++        double_targets = ((single & (RANK_2 << 8)) << 8) & empty
++        d_single, d_double = 8, 16
++    else:
++        single = ((pawns >> 8) & 0x00FFFFFFFFFFFFFF) & empty
++        promo_rank = RANK_1
++        double_targets = (((single & (RANK_7 >> 8)) >> 8) & 0x00FFFFFFFFFFFFFF) & empty
++        d_single, d_double = -8, -16
++
++    b = single & ~promo_rank
++    while b:
++        to = lsb(b)
++        b &= b - 1
++        row[n] = encode(to - d_single, to, 0, FLAG_NORMAL)
++        n += 1
++    b = double_targets
++    while b:
++        to = lsb(b)
++        b &= b - 1
++        row[n] = encode(to - d_double, to, 0, FLAG_DOUBLE)
++        n += 1
++
++    targets = empty
++
++    # Knights
++    b = pos[ply, base + 1]
++    while b:
++        frm = lsb(b)
++        b &= b - 1
++        t = KNIGHT_ATT[frm] & targets
++        while t:
++            to = lsb(t)
++            t &= t - 1
++            row[n] = encode(frm, to, 0, FLAG_NORMAL)
++            n += 1
++
++    # Bishops and queens (diagonals)
++    b = pos[ply, base + 2] | pos[ply, base + 4]
++    while b:
++        frm = lsb(b)
++        b &= b - 1
++        t = bishop_attacks(frm, occ) & targets
++        while t:
++            to = lsb(t)
++            t &= t - 1
++            row[n] = encode(frm, to, 0, FLAG_NORMAL)
++            n += 1
++
++    # Rooks and queens (lines)
++    b = pos[ply, base + 3] | pos[ply, base + 4]
++    while b:
++        frm = lsb(b)
++        b &= b - 1
++        t = rook_attacks(frm, occ) & targets
++        while t:
++            to = lsb(t)
++            t &= t - 1
++            row[n] = encode(frm, to, 0, FLAG_NORMAL)
++            n += 1
++
++    # King
++    king_sq = lsb(pos[ply, base + 5])
++    t = KING_ATT[king_sq] & targets
++    while t:
++        to = lsb(t)
++        t &= t - 1
++        row[n] = encode(king_sq, to, 0, FLAG_NORMAL)
++        n += 1
++
++    # Castling
++    rights = pos[ply, P_CASTLE]
++    if side == WHITE:
++        if (
++            rights & 1
++            and (occ & 0x60) == 0
++            and not attacked(pos, ply, 4, BLACK)
++            and not attacked(pos, ply, 5, BLACK)
++        ):
++            row[n] = encode(4, 6, 0, FLAG_CASTLE)
++            n += 1
++        if (
++            rights & 2
++            and (occ & 0x0E) == 0
++            and not attacked(pos, ply, 4, BLACK)
++            and not attacked(pos, ply, 3, BLACK)
++        ):
++            row[n] = encode(4, 2, 0, FLAG_CASTLE)
++            n += 1
++    else:
++        if (
++            rights & 4
++            and (occ & (0x60 << 56)) == 0
++            and not attacked(pos, ply, 60, WHITE)
++            and not attacked(pos, ply, 61, WHITE)
++        ):
++            row[n] = encode(60, 62, 0, FLAG_CASTLE)
++            n += 1
++        if (
++            rights & 8
++            and (occ & (0x0E << 56)) == 0
++            and not attacked(pos, ply, 60, WHITE)
++            and not attacked(pos, ply, 59, WHITE)
++        ):
++            row[n] = encode(60, 58, 0, FLAG_CASTLE)
++            n += 1
++
++    return n
++
++
++@njit("boolean(int64[:, ::1], int8[:, ::1], int64, int64)", cache=False, nogil=True)
++def is_pseudo_legal(pos: np.ndarray, mb: np.ndarray, ply: int, move: int) -> bool:
++    """Verify if a move is pseudo-legal in the current position."""
++    if move == 0:
++        return False
++    frm = move & 63
++    to = (move >> 6) & 63
++    promo = (move >> 12) & 7
++    flag = (move >> 15) & 7
++    if flag > 4 or promo > 4:
++        return False
++
++    side = pos[ply, P_SIDE]
++    piece = mb[ply, frm]
++
++    if piece == EMPTY or (piece // 6) != side:
++        return False
++
++    dest_piece = mb[ply, to]
++    is_cap = dest_piece != EMPTY
++    if is_cap and (dest_piece // 6) == side:
++        return False
++
++    occ = pos[ply, P_OCC]
++    base = 6 * side
++    pt = piece - base
++
++    if pt == 0:  # Pawn
++        if side == WHITE:
++            d_single = 8
++            d_double = 16
++            promo_rank = 7
++        else:
++            d_single = -8
++            d_double = -16
++            promo_rank = 0
++
++        to_rank = to >> 3
++        is_promo = to_rank == promo_rank
++        if is_promo != (promo != 0):
++            return False
++
++        if flag == FLAG_EP:
++            return (
++                to == pos[ply, P_EP]
++                and dest_piece == EMPTY
++                and (
++                    frm + (7 if side == WHITE else -9) == to
++                    or frm + (9 if side == WHITE else -7) == to
++                )
++            )
++
++        if flag == FLAG_CAPTURE:
++            if dest_piece == EMPTY or (dest_piece // 6) == side:
++                return False
++            att = PAWN_ATT[side, frm]
++            return bool(bit(to) & att)
++
++        if dest_piece != EMPTY:
++            return False
++        if flag == FLAG_NORMAL:
++            return to == frm + d_single
++        elif flag == FLAG_DOUBLE:
++            start_rank = 1 if side == WHITE else 6
++            if (frm >> 3) != start_rank:
++                return False
++            if to != frm + d_double:
++                return False
++            mid_sq = (frm + to) >> 1
++            return bool(mb[ply, mid_sq] == EMPTY)
++
++        return False
++
++    if pt == 1:  # Knight
++        if promo != 0 or flag != (FLAG_CAPTURE if is_cap else FLAG_NORMAL):
++            return False
++        if not (bit(to) & KNIGHT_ATT[frm]):
++            return False
++    elif pt == 2:  # Bishop
++        if promo != 0 or flag != (FLAG_CAPTURE if is_cap else FLAG_NORMAL):
++            return False
++        if not (bit(to) & bishop_attacks(frm, occ)):
++            return False
++    elif pt == 3:  # Rook
++        if promo != 0 or flag != (FLAG_CAPTURE if is_cap else FLAG_NORMAL):
++            return False
++        if not (bit(to) & rook_attacks(frm, occ)):
++            return False
++    elif pt == 4:  # Queen
++        if promo != 0 or flag != (FLAG_CAPTURE if is_cap else FLAG_NORMAL):
++            return False
++        att = bishop_attacks(frm, occ) | rook_attacks(frm, occ)
++        if not (bit(to) & att):
++            return False
++    elif pt == 5:  # King
++        if promo != 0:
++            return False
++        if flag == FLAG_CASTLE:
++            if is_cap:
++                return False
++            rights = pos[ply, P_CASTLE]
++            if side == WHITE:
++                if to == 6 and frm == 4:
++                    return bool(
++                        rights & 1
++                        and (occ & 0x60) == 0
++                        and not attacked(pos, ply, 4, BLACK)
++                        and not attacked(pos, ply, 5, BLACK)
++                    )
++                elif to == 2 and frm == 4:
++                    return bool(
++                        rights & 2
++                        and (occ & 0x0E) == 0
++                        and not attacked(pos, ply, 4, BLACK)
++                        and not attacked(pos, ply, 3, BLACK)
++                    )
++                return False
++            else:
++                if to == 62 and frm == 60:
++                    return bool(
++                        rights & 4
++                        and (occ & (0x60 << 56)) == 0
++                        and not attacked(pos, ply, 60, WHITE)
++                        and not attacked(pos, ply, 61, WHITE)
++                    )
++                elif to == 58 and frm == 60:
++                    return bool(
++                        rights & 8
++                        and (occ & (0x0E << 56)) == 0
++                        and not attacked(pos, ply, 60, WHITE)
++                        and not attacked(pos, ply, 59, WHITE)
++                    )
++                return False
++        else:
++            if flag != (FLAG_CAPTURE if is_cap else FLAG_NORMAL):
++                return False
++            if not (bit(to) & KING_ATT[frm]):
++                return False
++    else:
++        return False
++
++    return True
+ 
+ 
+ @njit("boolean(int64[:, ::1], int8[:, ::1], int64, int64)", cache=False, nogil=True)
