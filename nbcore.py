@@ -42,7 +42,7 @@ P_EG = 21  #the same kind of score for the old endgame evaluator
 P_PHASE = 22  #estimates the game phase from the pieces left; search uses this too
 P_WIDTH = 24  #space for 24 columns per row; column 23 is unused
 
-#we pack a move into one number: from | to << 6 | promo << 12 | flag << 15
+#pack a move into one number
 #bits 0..5 store the starting square, and 6..11 store where it goes
 #bits 12..14 store promotion: 0=none, 1=knight, 2=bishop, 3=rook, 4=queen
 #bits 15..17 store the move type from the flags below
@@ -85,9 +85,9 @@ RANK_5 = i64(0xFF << 32)
 RANK_7 = i64(0xFF << 48)
 RANK_8 = i64(0xFF << 56)
 
-#---------------------------------------------------------------------------
+#xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 #attack tables, built once at import and used by the compiled code
-#---------------------------------------------------------------------------
+#xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 
 def _build_tables() -> tuple[np.ndarray, ...]:
@@ -153,7 +153,7 @@ def _build_tables() -> tuple[np.ndarray, ...]:
 
 KNIGHT_ATT, KING_ATT, PAWN_ATT, RAYS = _build_tables()
 
-_rng = np.random.default_rng(20260904)
+_rng = np.random.default_rng(20260904) 
 ZOB_PIECE = _rng.integers(-(2**63), 2**63 - 1, size=(12, 64), dtype=np.int64)
 ZOB_CASTLE = _rng.integers(-(2**63), 2**63 - 1, size=16, dtype=np.int64)
 ZOB_EP = _rng.integers(-(2**63), 2**63 - 1, size=8, dtype=np.int64)
