@@ -13,23 +13,21 @@ from numba import njit
 
 from nnue import FT_BIASES, FT_WEIGHTS, refresh_accumulator, update_accumulator
 
-# ---------------------------------------------------------------------------
 # Encoding
-# ---------------------------------------------------------------------------
 
 WP, WN, WB, WR, WQ, WK, BP, BN, BB, BR, BQ, BK, EMPTY = range(13)
 WHITE, BLACK = 0, 1
 
 # Position array layout: one row per ply (copy-make).
 P_BB = 0  # 12 piece bitboards at columns 0..11
-P_OCC_W = 12
-P_OCC_B = 13
-P_OCC = 14
-P_SIDE = 15
+P_OCC_W = 12 #all white sqaures
+P_OCC_B = 13 #all black squares
+P_OCC = 14 #all occupied squares doesnt matter the colour
+P_SIDE = 15 #whose turn it is 
 P_CASTLE = 16  # bits: 1 = white O-O, 2 = white O-O-O, 4 = black O-O, 8 = black O-O-O
 P_EP = 17  # en passant target square or -1
-P_HALFMOVE = 18
-P_KEY = 19
+P_HALFMOVE = 18 #plies since the last pawn move or capture (for the fifty-move rule)
+P_KEY = 19 #a zoborist hash (https://chessprogramming.org/Zobrist_Hashing) to recognise the positions
 P_MG = 20
 P_EG = 21
 P_PHASE = 22
@@ -83,7 +81,7 @@ def _build_tables() -> tuple[np.ndarray, ...]:
             if 0 <= rr < 8 and 0 <= ff < 8:
                 knight[sq] |= i64(1 << (rr * 8 + ff))
         for dr in (-1, 0, 1):
-            for df in (-1, 0, 1):
+            for df in (-1, 0, 1): 
                 if dr or df:
                     rr, ff = r + dr, f + df
                     if 0 <= rr < 8 and 0 <= ff < 8:
