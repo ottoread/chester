@@ -1,24 +1,4 @@
 # mypy: disable-error-code="no-untyped-call"
-"""NNUE evaluation module for the AI Chessathon engine.
-
-Architecture: HalfKAv2_hm^ -> 256x2 -> 32 -> 32 -> 1 with 8 subnetwork buckets.
-Input features: 22,528 (32 horizontally folded king buckets * 11 piece types * 64 squares).
-Piece encoding: 11 piece types (0..9 non-king pieces, 10 for both kings).
-Subnetwork buckets: 8 buckets selected by `(piece_count - 1) // 4`.
-Quantization:
-- ft_bias: int16 (256,)
-- ft_weight: int16 (22528, 256)
-- psqt_weight: int32 (22528, 8)
-- 8 Buckets (0..7):
-  * l1_weight: int8 (32, 256)
-  * l1_bias: int32 (32,)
-  * l2_weight: int8 (32, 64)
-  * l2_bias: int32 (32,)
-  * out_weight: int8 (128,)
-  * out_bias: int32 (1,)
-
-All hot paths are compiled with @njit(fastmath=True, nogil=True).
-"""
 
 from __future__ import annotations
 
@@ -29,7 +9,7 @@ import numpy as np
 from numba import njit, types
 
 
-def i64(v: int) -> int:
+def i64(v: int) -> int:  #casting an integer into a two's complement (a level reference) 64 bit integer
     v &= (1 << 64) - 1
     return v - (1 << 64) if v >= (1 << 63) else v
 
@@ -37,12 +17,12 @@ def i64(v: int) -> int:
 DEBRUIJN = i64(0x03F79D71B4CB0A89)
 DEBRUIJN_INDEX = np.zeros(64, dtype=np.int64)
 for _i in range(64):
-    DEBRUIJN_INDEX[(i64((1 << _i) * 0x03F79D71B4CB0A89) >> 58) & 63] = _i
+    DEBRUIJN_INDEX[(i64((1 << _i) * 0x03F79D71B4CB0A89) >> 58) & 63] = _i  #initialises the debruijn lookup table which has every possible 6 bit sequence accessible by bit shifting with an indices
 
 
 @njit(fastmath=True, inline="always")
 def lsb(x: int) -> int:
-    return int(DEBRUIJN_INDEX[(((x & -x) * DEBRUIJN) >> 58) & 63])
+    return int(DEBRUIJN_INDEX[(((x & -x) * DEBRUIJN) >> 58) & 63]) #find least significant bit to multiply in lookup de bruijn table
 
 
 @njit(fastmath=True, inline="always")
@@ -50,12 +30,11 @@ def popcount(x: int) -> int:
     x = x - ((x >> 1) & 0x5555555555555555)
     x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
     x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
-    return int((x * 0x0101010101010101) >> 56)
+    return int((x * 0x0101010101010101) >> 56)  #counts number of pieces on board
 
 
-# ---------------------------------------------------------------------------
-# Constants & Tables
-# ---------------------------------------------------------------------------
+# Constants
+
 
 WHITE = 0
 BLACK = 1
@@ -65,17 +44,15 @@ P_OCC_W = 12
 P_OCC_B = 13
 P_OCC = 14
 P_SIDE = 15
-P_EP = 17
+P_EP = 17  #the indices for white, black and either occupied, whos turn and if en passant is possible
 
 FLAG_NORMAL = 0
 FLAG_CAPTURE = 1
-FLAG_DOUBLE = 2
+FLAG_DOUBLE = 2 #which checks for en passant
 FLAG_EP = 3
 FLAG_CASTLE = 4
 
-# HalfKAv2_hm KingBuckets: maps (ksq ^ orient_mask) -> bucket in 0..31
-# King squares on files 0..3 are folded horizontally to 4..7.
-# fmt: off
+
 KING_BUCKETS = np.array([
     -1, -1, -1, -1, 31, 30, 29, 28,
     -1, -1, -1, -1, 27, 26, 25, 24,
