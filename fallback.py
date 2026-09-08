@@ -1475,16 +1475,17 @@ def qsearch(board: chess.Board, alpha: int, beta: int, ply: int) -> int:
             v_val = SEE_VALS[victim] if victim is not None else 100
             if move.promotion is not None:
                 v_val += 800
-            if stand_pat + v_val + 120 <= alpha:
-                continue
-            attacker = board.piece_type_at(move.from_square)
-            if (
-                victim is not None
-                and attacker is not None
-                and v_val < SEE_VALS[attacker]
-                and see(board, move) < 0
-            ):
-                continue
+            if not board.gives_check(move):
+                if stand_pat + v_val + 120 <= alpha:
+                    continue
+                attacker = board.piece_type_at(move.from_square)
+                if (
+                    victim is not None
+                    and attacker is not None
+                    and v_val < SEE_VALS[attacker]
+                    and see(board, move) < 0
+                ):
+                    continue
         board.push(move)
         score = -qsearch(board, -beta, -alpha, ply + 1)
         board.pop()
@@ -1646,16 +1647,22 @@ def negamax(
     for move, is_capture, stage, see_value in ordered_moves(board, tt_move, ply, counter):
         is_quiet = not is_capture and move.promotion is None
 
-        if moves_searched > 0 and not is_pv and not in_check and best_score > -MATE_BOUND:
-            if is_quiet:
-                if depth <= 4 and quiet_count >= lmp_limit:
+        if (
+            moves_searched > 0
+            and not is_pv
+            and not in_check
+            and best_score > -MATE_BOUND
+            and not board.gives_check(move)
+        ):
+                if is_quiet:
+                    if depth <= 4 and quiet_count >= lmp_limit:
+                        continue
+                    if depth <= 4 and futility_margin <= alpha:
+                        continue
+                    if depth <= 2 and hist[(move.from_square << 6) | move.to_square] < -3000:
+                        continue
+                elif stage == STAGE_BAD_CAPTURE and depth <= 4 and see_value < -90 * depth:
                     continue
-                if depth <= 4 and futility_margin <= alpha:
-                    continue
-                if depth <= 2 and hist[(move.from_square << 6) | move.to_square] < -3000:
-                    continue
-            elif stage == STAGE_BAD_CAPTURE and depth <= 4 and see_value < -90 * depth:
-                continue
 
         board.push(move)
         new_depth = depth - 1
@@ -1673,9 +1680,9 @@ def negamax(
                     if stage == STAGE_KILLER:
                         reduction -= 1
                     if board.is_check():
-                        reduction -= 1
+                        reduction -= 2
                 elif stage == STAGE_BAD_CAPTURE:
-                    reduction = 1
+                    reduction = 0 if board.is_check() else 1
                 if reduction > new_depth - 1:
                     reduction = new_depth - 1
                 if reduction < 0:
