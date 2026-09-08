@@ -1,0 +1,10 @@
+[
+  {"id":"65:12", "fen":"rnbr2k1/p3ppbp/1p4p1/q1p5/3PP2P/2P1BN2/P2QBPP1/2R1K2R b K - 0 12", "played":"c8g4", "reference":"c5d4"},
+  {"id":"65:24", "fen":"1r4k1/p3p3/r4pp1/q1pPn3/PpP1PB2/2b4R/2Q2PP1/2RB1K2 b - a3 0 24", "played":"a6b6", "reference":"b4a3"},
+  {"id":"65:25", "fen":"1r4k1/p3p3/1r3pp1/q1pPn3/PpP1PB2/2b4R/4QPP1/2RB1K2 b - - 2 25", "played":"c3d4", "reference":"b4b3"},
+  {"id":"65:26", "fen":"1r4k1/p3p3/1r3pp1/q1pPn3/PpPbPB2/1B5R/4QPP1/2R2K2 b - - 4 26", "played":"g8f7", "reference":"a5a6"},
+  {"id":"67:18", "fen":"r1b1r1k1/1p1nqpb1/2n1p1pp/2pp4/p2P1N2/P1PBPNB1/1P2QPPP/3R2RK w - - 4 18", "played":"f4g6", "reference":"h2h3"},
+  {"id":"67:34", "fen":"5qk1/1prbn1b1/3Np2p/7n/p2P1rPB/P4P2/1P2Q2P/1B1R2RK w - - 1 34", "played":"e2d3", "reference":"g4h5"},
+  {"id":"67:39", "fen":"5qk1/1p4bn/2r1p2p/1Q1n4/p2P1rP1/P4PB1/1P5P/1B1R1R1K w - - 3 39", "played":"b5e2", "reference":"g3f4"},
+  {"id":"67:42", "fen":"5qk1/1p3r1n/1r2pb1p/3n4/p2P2PP/P4PB1/1PQ5/1B1R1R1K w - - 3 42", "played":"f1e1", "reference":"c2f2"}
+]

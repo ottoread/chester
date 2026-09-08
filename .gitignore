@@ -1,4 +1,6 @@
 .venv/
+.review-runtime/
+.review-native/
 __pycache__/
 .mypy_cache/
 .ruff_cache/

@@ -1,0 +1,48 @@
+{
+  "engine": "versions\\v4_4_review",
+  "init_seconds": 24.815087899998616,
+  "result": {
+    "start_perft": 197281,
+    "kiwipete_perft": 97862,
+    "ep_perft": 43238,
+    "legal_children_and_accumulators": 5930,
+    "evaluation_sha256": "48ae457eec06cc04999ddd6b1aab623b5ea593635fe4713df103cad011f4e632",
+    "delayed_and_null_accumulators": 94,
+    "stalemate": {
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    "dead_bishop": {
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    "mate_at_fifty": {
+      "actual": -30000,
+      "expected": -30000,
+      "pass": true
+    },
+    "root_fail_low": {
+      "actual": 2,
+      "expected": 2,
+      "pass": true
+    },
+    "raw_static_eval": {
+      "actual": 18,
+      "expected": 18,
+      "pass": true
+    },
+    "null_move_draw_clock": {
+      "actual": 0,
+      "expected": 0,
+      "pass": true
+    },
+    "underpromotion_branches": {
+      "nodes": 5,
+      "minimum": 5,
+      "pass": true
+    },
+    "tablebase_preserves_win": true
+  }
+}
