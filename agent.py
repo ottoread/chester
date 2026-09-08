@@ -133,6 +133,7 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
         promote(int(TT_DATA[idx]) & 0x3FFFF, n_root)
     best_move = int(ROOT_MOVES[0])
     best_score = 0
+    prev_score = 0
     stable = 0
     CTRL[search.C_NODES] = 0
     CTRL[search.C_SELDEPTH] = 0
@@ -183,10 +184,14 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
         if abs(score) >= search.MATE_BOUND and depth >= 8:
             break
         budget = soft_seconds
-        if stable >= 3:
-            budget *= 0.75
-        elif stable == 0 and depth >= 5 and may_extend:
-            budget *= 1.2
+        swing = abs(score - prev_score) if depth >= 6 else 0
+        prev_score = score
+        # No early-stop shortcut on a 'stable' move: Round 54's losing 12...fxg5 looked
+        # stable at every depth until the mate appeared. The budget is sized for this.
+        if stable == 0 and depth >= 6 and may_extend:
+            budget *= 1.6  # the best move just changed: settle it
+        elif swing >= 60 and may_extend:
+            budget *= 1.4  # the score moved a lot: something is going on
         if elapsed >= 0.6 * budget:
             break
     return best_move
@@ -200,18 +205,20 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
 def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]:
     """Return (soft, hard) budgets in seconds.
 
-    The search stops at the first iteration boundary past 0.6 * soft, so it typically
-    spends about half of `soft`. The divisor below is chosen so that a 120 s + 0.5 s game
-    still has roughly 30 s left at move 50 and settles near 8 s, never hoarding time
-    the way a 1/28th share did (Round 29 ended with 38 s unused and a lost endgame).
+    The search stops at the first iteration boundary past 0.6 * soft, so it spends about
+    half of `soft` on a settled move and up to `hard` on an unsettled one. The budget is
+    flat: the clock above a 15 s reserve is spread over the moves the game is expected to
+    still last, so a 70-move game does not arrive at move 45 with 20 s while the opponent
+    has 60 (Round 49), and the reserve keeps the late game out of blitz mode.
     """
-    non_pawn = (board.occupied & ~board.pawns & ~board.kings).bit_count()
-    moves_to_go = max(12, 8 + non_pawn // 2)  # 15 on a full board, 12 in the endgame
-    soft = time_left_ms / moves_to_go + min(0.7 * INCREMENT_MS, 0.1 * time_left_ms)
-    soft = min(soft, time_left_ms * 0.2)
+    remaining = max(18, 60 - board.fullmove_number)
+    reserve = 15_000.0 if time_left_ms > 40_000 else time_left_ms * 0.35
+    soft = (time_left_ms - reserve) / remaining * 1.8 + 0.6 * INCREMENT_MS
+    soft = max(soft, 0.6 * INCREMENT_MS)
+    soft = min(soft, time_left_ms * 0.15)
     fraction = 0.25 if time_left_ms > 10000 else 0.2
-    hard = min(1.8 * soft, time_left_ms * fraction, time_left_ms - 150.0)
-    if time_left_ms < 2000:
+    hard = min(2.5 * soft, time_left_ms * fraction, time_left_ms - 150.0)
+    if time_left_ms < 2500:
         # Emergency: the increment refills faster than this spends, so the clock recovers.
         hard = min(hard, time_left_ms * 0.15)
         soft = min(soft, hard * 0.5)
@@ -247,6 +254,7 @@ def ponder() -> None:
 def start_pondering() -> None:
     global ponder_thread
     CTRL[search.C_STOP] = 0
+    CTRL[search.C_US] = POS[0, core.P_SIDE]
     ponder_thread = threading.Thread(target=ponder, daemon=True)
     ponder_thread.start()
 
@@ -331,6 +339,8 @@ def numba_move(fen: str, time_left_ms: int) -> str:
 
     core.set_fen(POS, MB, fen, ACC)
     CTRL[search.C_US] = POS[0, core.P_SIDE]
+    CTRL[search.C_CONTEMPT] = 1 if time_left_ms > 15_000 else 0
+    CTRL[search.C_ROOT_SCORE] = 0  # the ponder search left the opponent's view here
     if n_hist < len(HIST_KEYS):
         HIST_KEYS[n_hist] = POS[0, core.P_KEY]
         n_hist += 1
@@ -391,6 +401,7 @@ def _warm_up() -> None:
     core.set_fen(POS, MB, chess.STARTING_FEN, ACC)
     n_root = int(search.legal_root_moves(POS, MB, MOVES, ROOT_MOVES, ACC))
     CTRL[:] = 0
+    core.gives_check(POS, MB, 0, ROOT_MOVES[0])
     for depth in range(1, 4):
         run_root(depth, -search.INF, search.INF, n_root)
     CTRL[:] = 0
