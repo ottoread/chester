@@ -7,8 +7,8 @@ search with a transposition table, staged move ordering, null move, futility, la
 move reductions and a capture-only quiescence search. See nbcore.py and nbsearch.py.
 
 This file is the Python shell around it: parsing the FEN, iterative deepening with
-aspiration windows, time management, a stop-flag timer, a Syzygy probe at the root
-for 3-4 piece endings, and a final legality check
+aspiration windows, time management, a stop-flag timer, pondering on the opponent's
+clock, a Syzygy probe at the root for 3-4 piece endings, and a final legality check
 with python-chess before any move is returned.
 """
 
@@ -73,6 +73,9 @@ if ENGINE_OK:
     ACC = ARR["acc"]
 n_hist = 0
 
+ponder_thread: threading.Thread | None = None
+search_lock = threading.Lock()
+
 TABLEBASE: chess.syzygy.Tablebase | None = None
 try:
     _tb_dir = _HERE / "syzygy"
@@ -130,7 +133,6 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
         promote(int(TT_DATA[idx]) & 0x3FFFF, n_root)
     best_move = int(ROOT_MOVES[0])
     best_score = 0
-    prev_score = 0
     stable = 0
     CTRL[search.C_NODES] = 0
     CTRL[search.C_SELDEPTH] = 0
@@ -181,40 +183,33 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
         if abs(score) >= search.MATE_BOUND and depth >= 8:
             break
         budget = soft_seconds
-        swing = abs(score - prev_score) if depth >= 6 else 0
-        prev_score = score
-        # No early-stop shortcut on a 'stable' move: Round 54's losing 12...fxg5 looked
-        # stable at every depth until the mate appeared. The budget is sized for this.
-        if stable == 0 and depth >= 6 and may_extend:
-            budget *= 1.6  # the best move just changed: settle it
-        elif swing >= 60 and may_extend:
-            budget *= 1.4  # the score moved a lot: something is going on
+        if stable >= 3:
+            budget *= 0.75
+        elif stable == 0 and depth >= 5 and may_extend:
+            budget *= 1.2
         if elapsed >= 0.6 * budget:
             break
     return best_move
 
 
 # ---------------------------------------------------------------------------
-# Time management and stop timer
+# Time management, stop timer, pondering
 # ---------------------------------------------------------------------------
 
 
 def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]:
     """Return (soft, hard) budgets in seconds.
 
-    The search stops at the first iteration boundary past 0.6 * soft, so it spends about
-    half of `soft` on a settled move and up to `hard` on an unsettled one. The budget is
-    flat: the clock above a 15 s reserve is spread over the moves the game is expected to
-    still last, so a 70-move game does not arrive at move 45 with 20 s while the opponent
-    has 60 (Round 49), and the reserve keeps the late game out of blitz mode.
+    The search stops at the first iteration boundary past 0.6 * soft, so it typically
+    spends about half of `soft`. Sized to spend reasonably early (~5s on full board)
+    while preserving a 25-35s reserve at move 50 so endgames never starve.
     """
-    remaining = max(18, 60 - board.fullmove_number)
-    reserve = 15_000.0 if time_left_ms > 40_000 else time_left_ms * 0.35
-    soft = (time_left_ms - reserve) / remaining * 1.8 + 0.6 * INCREMENT_MS
-    soft = max(soft, 0.6 * INCREMENT_MS)
-    soft = min(soft, time_left_ms * 0.15)
+    non_pawn = (board.occupied & ~board.pawns & ~board.kings).bit_count()
+    moves_to_go = max(16, 10 + non_pawn)  # 24 on a full board, 16 in the endgame
+    soft = time_left_ms / moves_to_go + min(0.7 * INCREMENT_MS, 0.1 * time_left_ms)
+    soft = min(soft, time_left_ms * 0.2)
     fraction = 0.25 if time_left_ms > 10000 else 0.2
-    hard = min(2.5 * soft, time_left_ms * fraction, time_left_ms - 150.0)
+    hard = min(1.8 * soft, time_left_ms * fraction, time_left_ms - 150.0)
     if time_left_ms < 2500:
         # Emergency: the increment refills faster than this spends, so the clock recovers.
         hard = min(hard, time_left_ms * 0.15)
@@ -226,6 +221,34 @@ def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]:
 
 def stop_search() -> None:
     CTRL[search.C_STOP] = 1
+
+
+def stop_pondering() -> None:
+    global ponder_thread
+    if ponder_thread is not None:
+        CTRL[search.C_STOP] = 1
+        ponder_thread.join()
+        ponder_thread = None
+    CTRL[search.C_STOP] = 0
+
+
+def ponder() -> None:
+    """Keep searching the position after our move until the next request arrives."""
+    try:
+        with search_lock:
+            if CTRL[search.C_STOP]:
+                return
+            iterative_deepening(1e9, False)
+    except Exception as exc:  # a ponder failure must never take the game down
+        print(f"ponder error: {exc!r}")
+
+
+def start_pondering() -> None:
+    global ponder_thread
+    CTRL[search.C_STOP] = 0
+    CTRL[search.C_US] = POS[0, core.P_SIDE]
+    ponder_thread = threading.Thread(target=ponder, daemon=True)
+    ponder_thread.start()
 
 
 # ---------------------------------------------------------------------------
@@ -300,6 +323,7 @@ def get_move(fen: str, time_left_ms: int) -> str:
 def numba_move(fen: str, time_left_ms: int) -> str:
     global n_hist
     start = time.perf_counter()
+    stop_pondering()
 
     board = chess.Board(fen)
     legal = list(board.legal_moves)
@@ -308,8 +332,8 @@ def numba_move(fen: str, time_left_ms: int) -> str:
 
     core.set_fen(POS, MB, fen, ACC)
     CTRL[search.C_US] = POS[0, core.P_SIDE]
-    CTRL[search.C_CONTEMPT] = 0
-    CTRL[search.C_ROOT_SCORE] = 0
+    if time_left_ms < 25_000:
+        CTRL[search.C_ROOT_SCORE] = 0
     if n_hist < len(HIST_KEYS):
         HIST_KEYS[n_hist] = POS[0, core.P_KEY]
         n_hist += 1
@@ -325,7 +349,8 @@ def numba_move(fen: str, time_left_ms: int) -> str:
         timer.daemon = True
         timer.start()
         try:
-            move_int = iterative_deepening(soft, True, time_left_ms > 30_000)
+            with search_lock:
+                move_int = iterative_deepening(soft, True, time_left_ms > 30_000)
             search_ms = (time.perf_counter() - start) * 1000
             last_score = int(CTRL[search.C_ROOT_SCORE])
             if move_int:
@@ -336,15 +361,21 @@ def numba_move(fen: str, time_left_ms: int) -> str:
             print(f"search error: {exc!r}")
         finally:
             timer.cancel()
-            timer.join()
         if best is None:
             best = fallback_move(board)
 
-    # Record the position after our move for repetition detection.
+    # Record the position after our move for repetition detection, then ponder on it.
     move_int = core.encode_uci(POS, MB, best.uci())
-    if move_int and n_hist < len(HIST_KEYS) and core.make_move(POS, MB, 0, move_int, ACC):
-        HIST_KEYS[n_hist] = POS[1, core.P_KEY]
-        n_hist += 1
+    if move_int and core.make_move(POS, MB, 0, move_int, ACC):
+        if n_hist < len(HIST_KEYS):
+            HIST_KEYS[n_hist] = POS[1, core.P_KEY]
+            n_hist += 1
+        POS[0, :] = POS[1, :]
+        MB[0, :] = MB[1, :]
+        ACC[0, :, :] = ACC[1, :, :]
+        board.push(best)
+        if not board.is_game_over():
+            start_pondering()
     elapsed = (time.perf_counter() - start) * 1000
     print(
         f"played {best.uci()} score {last_score} in {elapsed:.0f}ms (search {search_ms:.0f}ms)",

@@ -1,12 +1,9 @@
-"""how the engine stores the board and works out moves.
+"""Numba bitboard core for the v2 engine: tables, attacks, move generation, make-move, perft.
 
-a bitboard is a 64-bit number with one bit for each square. a 1 marks a square
-we're interested in, like one containing a white pawn. each colour and piece
-type gets its own bitboard. squares go a1=0, b1=1, ..., h1=7, a2=8, ..., h8=63.
-
-numba compiles the busy parts of the code to make them faster. we store bitboards
-as signed int64 numbers, so setting bit 63 makes the number negative. that's fine:
-the bits still mark the same squares, and i64() keeps them in the right format.
+Everything here is stage one of the numba engine and is verified with perft against
+python-chess before any search is built on top of it. Squares are a1=0 .. h8=63.
+Bitboards are int64; masks with bit 63 set are stored as negative numbers, and every
+right shift that could see bit 63 is masked so it behaves as a logical shift.
 """
 
 from __future__ import annotations
@@ -16,60 +13,44 @@ from numba import njit
 
 from nnue import FT_BIASES, FT_WEIGHTS, refresh_accumulator, update_accumulator
 
-#---------------------------------------------------------------------------
-#encoding
-#---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Encoding
+# ---------------------------------------------------------------------------
 
-#piece names start with w for white or b for black
-#p/n/b/r/q/k = pawn/knight/bishop/rook/queen/king; white is 0..5, black 6..11, empty 12
 WP, WN, WB, WR, WQ, WK, BP, BN, BB, BR, BQ, BK, EMPTY = range(13)
 WHITE, BLACK = 0, 1
 
-#pos[ply, column] stores a position; a ply is one player's move in the search
-#we copy the row before making a move, so the previous position stays there
-#the numbers below tell us which column to look in
-P_BB = 0  #the 12 piece bitboards go in columns 0..11
-P_OCC_W = 12  #squares with white pieces
-P_OCC_B = 13  #squares with black pieces
-P_OCC = 14  #squares with any piece
-P_SIDE = 15  #whose turn it is: 0 for white, 1 for black
-P_CASTLE = 16  #castling rights: 1/2 = white kingside/queenside, 4/8 = black kingside/queenside
-P_EP = 17  #en passant target square, or -1 if there is none
-P_HALFMOVE = 18  #plies since a pawn move or capture, for the fifty-move rule
-P_KEY = 19  #zobrist hash, a fingerprint for recognising a position
-P_MG = 20  #material and square bonuses for the old middlegame evaluator
-P_EG = 21  #the same kind of score for the old endgame evaluator
-P_PHASE = 22  #estimates the game phase from the pieces left; search uses this too
-P_WIDTH = 24  #space for 24 columns per row; column 23 is unused
+# Position array layout: one row per ply (copy-make).
+P_BB = 0  # 12 piece bitboards at columns 0..11
+P_OCC_W = 12
+P_OCC_B = 13
+P_OCC = 14
+P_SIDE = 15
+P_CASTLE = 16  # bits: 1 = white O-O, 2 = white O-O-O, 4 = black O-O, 8 = black O-O-O
+P_EP = 17  # en passant target square or -1
+P_HALFMOVE = 18
+P_KEY = 19
+P_MG = 20
+P_EG = 21
+P_PHASE = 22
+P_WIDTH = 24
 
-#pack a move into one number
-#bits 0..5 store the starting square, and 6..11 store where it goes
-#bits 12..14 store promotion: 0=none, 1=knight, 2=bishop, 3=rook, 4=queen
-#bits 15..17 store the move type from the flags below
+# Move encoding: from | to << 6 | promo << 12 | flag << 15
 FLAG_NORMAL = 0
 FLAG_CAPTURE = 1
-FLAG_DOUBLE = 2  #a pawn moving forward two squares
-FLAG_EP = 3  #en passant capture
+FLAG_DOUBLE = 2
+FLAG_EP = 3
 FLAG_CASTLE = 4
-MAX_MOVES = 256  #room for this many moves per position
-MAX_PLY = 128  #how far the search stack can go; the actual game can be longer
+MAX_MOVES = 256
+MAX_PLY = 128
 
 
 def i64(v: int) -> int:
-    """fit a python integer into the signed 64-bit format our arrays use.
-
-    python integers can keep growing, but these arrays only have room for 64 bits.
-    for example, 1 << 63 becomes -2**63 while keeping the same bits.
-    """
-    #keep just the bottom 64 bits, even if v is negative
+    """Python int (possibly >= 2**63) to the int64 bit pattern."""
     v &= (1 << 64) - 1
-    #if the top bit is 1, turn it into the matching negative number
     return v - (1 << 64) if v >= (1 << 63) else v
 
 
-#these masks pick out whole files (columns) or ranks (rows)
-#0x0101010101010101 marks a1 through a8; shifting left picks the next file
-#the not_file masks help stop sideways shifts wrapping around the board
 BB_ALL = i64(0xFFFFFFFFFFFFFFFF)
 FILE_A = i64(0x0101010101010101)
 FILE_B = i64(FILE_A << 1)
@@ -77,7 +58,6 @@ FILE_G = i64(FILE_A << 6)
 FILE_H = i64(FILE_A << 7)
 NOT_FILE_A = i64(~0x0101010101010101)
 NOT_FILE_H = i64(~(0x0101010101010101 << 7))
-#0xff marks rank 1; shifting by eight bits moves the mask up one rank
 RANK_1 = i64(0xFF)
 RANK_2 = i64(0xFF << 8)
 RANK_4 = i64(0xFF << 24)
@@ -85,75 +65,49 @@ RANK_5 = i64(0xFF << 32)
 RANK_7 = i64(0xFF << 48)
 RANK_8 = i64(0xFF << 56)
 
-#xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-#attack tables, built once at import and used by the compiled code
-#xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# ---------------------------------------------------------------------------
+# Attack tables (built in Python at import, frozen into the jitted code)
+# ---------------------------------------------------------------------------
 
 
 def _build_tables() -> tuple[np.ndarray, ...]:
-    """work out attack patterns once so we can look them up during search.
-
-    returns knight attacks [square], king attacks [square], pawn attacks [colour,
-    square], then rays [direction, square]. each entry is a bitboard.
-    we treat the board as empty here. other functions handle pieces getting in
-    the way and check whether a move leaves our king in check.
-    """
-    knight_attacks = np.zeros(64, dtype=np.int64)
-    king_attacks = np.zeros(64, dtype=np.int64)
-    pawn_attacks = np.zeros((2, 64), dtype=np.int64)
-    sliding_rays = np.zeros((8, 64), dtype=np.int64)
-
-    #each pair says how far to step in rank and file; north is towards rank 8
-    #keep this order: ray_attacks() expects the first four directions to increase
-    #square numbers (n, ne, e, nw) and the last four to decrease them (s, sw, w, se)
-    direction_steps = ((1, 0), (1, 1), (0, 1), (1, -1), (-1, 0), (-1, -1), (0, -1), (-1, 1))
-    for square in range(64):
-        #count from zero, so a1 is rank 0 and file 0
-        rank, file = divmod(square, 8)
-
-        #try all eight knight jumps and skip any that land off the board
-        for rank_step, file_step in (
-            (2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1), (-1, -2), (1, -2), (2, -1)
-        ):
-            target_rank, target_file = rank + rank_step, file + file_step
-            if 0 <= target_rank < 8 and 0 <= target_file < 8:
-                #turn the destination into a square number and mark its bit
-                knight_attacks[square] |= i64(1 << (target_rank * 8 + target_file))
-
-        #try the king's neighbouring squares; skip (0, 0) because that's where it is now
-        for rank_step in (-1, 0, 1):
-            for file_step in (-1, 0, 1):
-                if rank_step or file_step:
-                    target_rank, target_file = rank + rank_step, file + file_step
-                    if 0 <= target_rank < 8 and 0 <= target_file < 8:
-                        king_attacks[square] |= i64(1 << (target_rank * 8 + target_file))
-
-        #pawns attack diagonally: white goes up a rank, black goes down
-        #check the file too, so an attack cannot wrap around the board
-        #forward pawn moves are handled elsewhere; these are just attack squares
-        for file_step in (-1, 1):
-            if 0 <= file + file_step < 8:
-                if rank + 1 < 8:
-                    pawn_attacks[WHITE, square] |= i64(1 << ((rank + 1) * 8 + file + file_step))
-                if rank - 1 >= 0:
-                    pawn_attacks[BLACK, square] |= i64(1 << ((rank - 1) * 8 + file + file_step))
-
-        #follow each direction from the next square all the way to the board edge
-        #later, the sliding attack code cuts the ray short where a piece blocks it
-        for direction_index, (rank_step, file_step) in enumerate(direction_steps):
-            target_rank, target_file = rank + rank_step, file + file_step
-            ray_mask = 0
-            while 0 <= target_rank < 8 and 0 <= target_file < 8:
-                ray_mask |= 1 << (target_rank * 8 + target_file)
-                target_rank += rank_step
-                target_file += file_step
-            sliding_rays[direction_index, square] = i64(ray_mask)
-    return knight_attacks, king_attacks, pawn_attacks, sliding_rays
+    knight = np.zeros(64, dtype=np.int64)
+    king = np.zeros(64, dtype=np.int64)
+    pawn = np.zeros((2, 64), dtype=np.int64)  # squares attacked by a pawn of colour c on sq
+    rays = np.zeros((8, 64), dtype=np.int64)  # N, NE, E, NW (positive), S, SW, W, SE (negative)
+    deltas = ((1, 0), (1, 1), (0, 1), (1, -1), (-1, 0), (-1, -1), (0, -1), (-1, 1))
+    for sq in range(64):
+        r, f = divmod(sq, 8)
+        for dr, df in ((2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1), (-1, -2), (1, -2), (2, -1)):
+            rr, ff = r + dr, f + df
+            if 0 <= rr < 8 and 0 <= ff < 8:
+                knight[sq] |= i64(1 << (rr * 8 + ff))
+        for dr in (-1, 0, 1):
+            for df in (-1, 0, 1):
+                if dr or df:
+                    rr, ff = r + dr, f + df
+                    if 0 <= rr < 8 and 0 <= ff < 8:
+                        king[sq] |= i64(1 << (rr * 8 + ff))
+        for df in (-1, 1):
+            if 0 <= f + df < 8:
+                if r + 1 < 8:
+                    pawn[WHITE, sq] |= i64(1 << ((r + 1) * 8 + f + df))
+                if r - 1 >= 0:
+                    pawn[BLACK, sq] |= i64(1 << ((r - 1) * 8 + f + df))
+        for d, (dr, df) in enumerate(deltas):
+            rr, ff = r + dr, f + df
+            mask = 0
+            while 0 <= rr < 8 and 0 <= ff < 8:
+                mask |= 1 << (rr * 8 + ff)
+                rr += dr
+                ff += df
+            rays[d, sq] = i64(mask)
+    return knight, king, pawn, rays
 
 
 KNIGHT_ATT, KING_ATT, PAWN_ATT, RAYS = _build_tables()
 
-_rng = np.random.default_rng(20260904) 
+_rng = np.random.default_rng(20260904)
 ZOB_PIECE = _rng.integers(-(2**63), 2**63 - 1, size=(12, 64), dtype=np.int64)
 ZOB_CASTLE = _rng.integers(-(2**63), 2**63 - 1, size=16, dtype=np.int64)
 ZOB_EP = _rng.integers(-(2**63), 2**63 - 1, size=8, dtype=np.int64)

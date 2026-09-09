@@ -61,8 +61,8 @@ MATE = 30_000
 MATE_BOUND = MATE - 1000
 INF = 32_000
 DRAW_SCORE = 0
-CONTEMPT = 0  # base contempt reset to 0; draws are scored as true 0.0
-CONTEMPT_PHASE = 12
+CONTEMPT = 35  # a repetition/fifty-move draw counts this much against us while we are not worse
+CONTEMPT_PHASE = 12  # no contempt once the material phase drops below this (24 = full board)
 
 FLAG_EXACT = 0
 FLAG_LOWER = 1
@@ -81,8 +81,6 @@ C_ROOT_COMPLETED = 4
 C_SELDEPTH = 5
 C_ROOT_SCORE = 6
 C_US = 7  # our colour in the game, for draw contempt
-C_CONTEMPT = 8  # 1 while the agent wants draws scored with contempt (enough clock left)
-CONTEMPT_MARGIN = 40  # contempt applies while our root score is at least -CONTEMPT_MARGIN
 
 # heur array rows (int32[3, 8192])
 H_HISTORY = 0  # side * 4096 + from * 64 + to
@@ -839,15 +837,10 @@ def is_repetition(pos: np.ndarray, ply: int, hist_keys: np.ndarray, n_hist: int)
 def draw_value(pos: np.ndarray, ply: int, ctrl: np.ndarray) -> int:
     """Score of a repetition/fifty-move draw from the side to move's view.
 
-    Contempt while we are not clearly worse: with material still on the board and enough
-    clock, a draw counts CONTEMPT against us unless our root score is below
-    -CONTEMPT_MARGIN, so level positions are played on and only genuinely bad ones are
-    bailed out into perpetuals and fortresses."""
-    if (
-        pos[ply, P_PHASE] < CONTEMPT_PHASE
-        or ctrl[C_CONTEMPT] == 0
-        or ctrl[C_ROOT_SCORE] < -CONTEMPT_MARGIN
-    ):
+    Asymmetric contempt: while our last root score is clearly positive (>20 cp)
+    and there is still material to play for, a draw counts against us so we keep pressing;
+    when equal or worse a draw is a full 0, so perpetuals and fortress swindles stay attractive."""
+    if pos[ply, P_PHASE] < CONTEMPT_PHASE or ctrl[C_ROOT_SCORE] <= 20:
         return DRAW_SCORE
     return -CONTEMPT if pos[ply, P_SIDE] == ctrl[C_US] else CONTEMPT
 
@@ -1330,9 +1323,7 @@ def negamax(
                     if depth <= 2 and move_score < -3000 and move_score > SCORE_BAD_CAPTURE:
                         continue
                 elif is_capture and move_score < 0 and move_score > SCORE_UNDERPROMO and depth <= 4:
-                    if (move_score - SCORE_BAD_CAPTURE) < -90 * depth and not gives_check(
-                        pos, mb, ply, m
-                    ):
+                    if (move_score - SCORE_BAD_CAPTURE) < -90 * depth:
                         continue
 
         if not make_move(pos, mb, ply, m, acc):
@@ -1667,7 +1658,7 @@ def new_search_arrays() -> dict[str, np.ndarray]:
         "heur": np.zeros((3, 8192), dtype=np.int32),
         "stack": np.zeros((MAX_PLY + 2, 4), dtype=np.int32),
         "hist_keys": np.zeros(1024, dtype=np.int64),
-        "ctrl": np.zeros(16, dtype=np.int64),
+        "ctrl": np.zeros(8, dtype=np.int64),
         "root_moves": np.zeros(MAX_MOVES, dtype=np.int32),
         "cont": np.zeros((2, 768, 768), dtype=np.int32),
         "acc": np.zeros((MAX_PLY + 2, 2, L1_SIZE), dtype=np.int16),

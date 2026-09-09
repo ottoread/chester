@@ -33,6 +33,7 @@ Time
 from __future__ import annotations
 
 import math
+import threading
 import time
 from array import array
 from collections.abc import Iterator
@@ -1033,6 +1034,7 @@ nodes: int = 0
 aborted: bool = False
 hard_stop_time: float = 0.0
 stop_flag: bool = False
+ponder_thread: threading.Thread | None = None
 
 
 def score_to_tt(score: int, ply: int) -> int:
@@ -1844,7 +1846,7 @@ def iterative_deepening(
 
 
 # ---------------------------------------------------------------------------
-# Time management
+# Time management and pondering
 # ---------------------------------------------------------------------------
 
 
@@ -1859,6 +1861,37 @@ def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]:
     hard = max(hard, 30.0)
     soft = min(soft, hard)
     return soft / 1000.0, hard / 1000.0
+
+
+def ponder(board: chess.Board) -> None:
+    """Fill the hash table while the opponent thinks. Stops when stop_flag is set."""
+    global aborted, hard_stop_time, nodes
+    try:
+        hard_stop_time = float("inf")
+        aborted = False
+        nodes = 0
+        if board.is_game_over():
+            return
+        iterative_deepening(board, float("inf"), MAX_PLY - 1, False)
+    except Exception as exc:  # a ponder failure must never take the game down
+        print(f"ponder error: {exc!r}")
+
+
+def stop_pondering() -> None:
+    """Halt the ponder thread and wait for it, so search state is single-owner again."""
+    global stop_flag, ponder_thread
+    if ponder_thread is not None:
+        stop_flag = True
+        ponder_thread.join()
+        ponder_thread = None
+    stop_flag = False
+
+
+def start_pondering(board: chess.Board) -> None:
+    global ponder_thread
+    ponder_board = board.copy()
+    ponder_thread = threading.Thread(target=ponder, args=(ponder_board,), daemon=True)
+    ponder_thread.start()
 
 
 def fallback_move(board: chess.Board) -> Move:
@@ -1877,9 +1910,9 @@ def fallback_move(board: chess.Board) -> Move:
 
 def get_move(fen: str, time_left_ms: int) -> str:
     """Return the engine's best move in UCI within the time budget."""
-    global aborted, hard_stop_time, nodes, stop_flag
+    global aborted, hard_stop_time, nodes
     start = time.perf_counter()
-    stop_flag = False
+    stop_pondering()
 
     board = chess.Board(fen)
     legal = list(board.legal_moves)
