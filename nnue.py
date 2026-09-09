@@ -105,12 +105,11 @@ def create_dummy_weights(path: Path | str | None = None) -> dict[str, np.ndarray
         weights[f"b{b}_out_weight"] = rng.integers(-30, 30, size=(1, 128), dtype=np.int8)
 
     if path is not None:
-        np.savez_compressed(path, **weights)  # type: ignore[arg-type]
+        np.savez_compressed(path, **weights)  
     return weights
 
 
-def load_quantized_weights(path: Path | str) -> dict[str, np.ndarray]:
-    """Load quantized weights from weights.npz."""
+def load_quantized_weights(path: Path | str) -> dict[str, np.ndarray]: #loading from weights.npz
     target_path = Path(path)
     if not target_path.is_file():
         print(f"[NNUE] '{target_path.name}' not found, creating dummy weights.", flush=True)
