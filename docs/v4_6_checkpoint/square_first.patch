@@ -1,0 +1,22 @@
+--- a/nnue.py
++++ b/nnue.py
+@@ -454,7 +454,8 @@
+         elif j == 31:
+             s1_31 = si
+         v = si >> 7
+-        sqr = (v * v) >> 7
++        # Match the trainer: square the preactivation before rounding it.
++        sqr = (si * si) >> 21
+         if sqr > 127:
+             sqr = 127
+         l1x[j] = np.float32(sqr)
+@@ -473,7 +474,8 @@
+             s += l1x[k] * l2_weights[bucket, j, k]
+         si = np.int64(s)
+         v = si >> 6
+-        sqr = (v * v) >> 7
++        # Layer 2 has a 64x weight scale, hence 6 + 6 + 7 bits.
++        sqr = (si * si) >> 19
+         if sqr > 127:
+             sqr = 127
+         l2x[j] = np.float32(sqr)

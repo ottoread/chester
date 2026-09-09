@@ -61,8 +61,8 @@ MATE = 30_000
 MATE_BOUND = MATE - 1000
 INF = 32_000
 DRAW_SCORE = 0
-CONTEMPT = 40  # a repetition/fifty-move draw counts this much against us while we are not clearly worse
-CONTEMPT_PHASE = 12  # no contempt once the material phase drops below this (24 = full board)
+CONTEMPT = 0  # base contempt reset to 0; draws are scored as true 0.0
+CONTEMPT_PHASE = 12
 
 FLAG_EXACT = 0
 FLAG_LOWER = 1
@@ -1330,7 +1330,9 @@ def negamax(
                     if depth <= 2 and move_score < -3000 and move_score > SCORE_BAD_CAPTURE:
                         continue
                 elif is_capture and move_score < 0 and move_score > SCORE_UNDERPROMO and depth <= 4:
-                    if (move_score - SCORE_BAD_CAPTURE) < -90 * depth and not gives_check(pos, mb, ply, m):
+                    if (move_score - SCORE_BAD_CAPTURE) < -90 * depth and not gives_check(
+                        pos, mb, ply, m
+                    ):
                         continue
 
         if not make_move(pos, mb, ply, m, acc):
