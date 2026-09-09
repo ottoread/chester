@@ -229,12 +229,12 @@ def stop_search() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tablebase probe at the root (3-4 pieces)
+# Tablebase probe at the root (3-5 pieces)
 # ---------------------------------------------------------------------------
 
 
 def tablebase_move(board: chess.Board) -> chess.Move | None:
-    if TABLEBASE is None or board.occupied.bit_count() > 4:
+    if TABLEBASE is None or board.occupied.bit_count() > 5:
         return None
     try:
         if TABLEBASE.get_wdl(board) is None:
@@ -254,16 +254,17 @@ def tablebase_move(board: chess.Board) -> chess.Move | None:
                 opp_wdl = TABLEBASE.get_wdl(board)
                 opp_dtz = TABLEBASE.get_dtz(board)
             board.pop()
-            if opp_wdl is None or opp_dtz is None:
+            if opp_wdl is None:
                 continue
             my_wdl = -opp_wdl
             zeroing = board.is_capture(move) or board.piece_type_at(move.from_square) == chess.PAWN
+            dtz = int(opp_dtz) if opp_dtz is not None else 0
             if my_wdl > 0:
-                rank = (my_wdl, 1 if zeroing else 0, int(opp_dtz))
+                rank = (my_wdl, 1 if zeroing else 0, dtz)
             elif my_wdl == 0:
-                rank = (0, 0, 0)
+                rank = (0, 1 if zeroing else 0, 0)
             else:
-                rank = (my_wdl, 0, int(opp_dtz))
+                rank = (my_wdl, 0, dtz)
             if best_rank is None or rank > best_rank:
                 best_rank = rank
                 best = move
