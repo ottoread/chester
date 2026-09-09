@@ -1192,6 +1192,8 @@ def negamax(
             return 0
         if s_score < s_beta:
             extension = 1
+        elif s_beta >= beta:
+            return s_beta  # multi-cut
 
     side = pos[ply, P_SIDE]
     prev_move = stack[ply - 1, S_MOVE] if ply > 0 else 0

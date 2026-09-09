@@ -7,7 +7,8 @@ search with a transposition table, staged move ordering, null move, futility, la
 move reductions and a capture-only quiescence search. See nbcore.py and nbsearch.py.
 
 This file is the Python shell around it: parsing the FEN, iterative deepening with
-aspiration windows, time management, a stop-flag timer, a Syzygy probe at the root for 3-4 piece endings, and a final legality check
+aspiration windows, time management, a stop-flag timer, pondering on the opponent's
+clock, a Syzygy probe at the root for 3-4 piece endings, and a final legality check
 with python-chess before any move is returned.
 """
 
@@ -192,7 +193,7 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
 
 
 # ---------------------------------------------------------------------------
-# Time management and stop timer
+# Time management, stop timer, pondering
 # ---------------------------------------------------------------------------
 
 
@@ -373,7 +374,8 @@ def numba_move(fen: str, time_left_ms: int) -> str:
         MB[0, :] = MB[1, :]
         ACC[0, :, :] = ACC[1, :, :]
         board.push(best)
-        # No pondering: the platform suspends the process between requests.
+        if not board.is_game_over():
+            start_pondering()
     elapsed = (time.perf_counter() - start) * 1000
     print(
         f"played {best.uci()} score {last_score} in {elapsed:.0f}ms (search {search_ms:.0f}ms)",
