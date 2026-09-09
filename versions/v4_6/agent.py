@@ -7,8 +7,8 @@ search with a transposition table, staged move ordering, null move, futility, la
 move reductions and a capture-only quiescence search. See nbcore.py and nbsearch.py.
 
 This file is the Python shell around it: parsing the FEN, iterative deepening with
-aspiration windows, time management, a stop-flag timer, pondering on the opponent's
-clock, a Syzygy probe at the root for 3-4 piece endings, and a final legality check
+aspiration windows, time management, a stop-flag timer, a Syzygy probe at the root
+for 3-4 piece endings, and a final legality check
 with python-chess before any move is returned.
 """
 
@@ -72,9 +72,6 @@ if ENGINE_OK:
     CONT = ARR["cont"]
     ACC = ARR["acc"]
 n_hist = 0
-
-ponder_thread: threading.Thread | None = None
-search_lock = threading.Lock()
 
 TABLEBASE: chess.syzygy.Tablebase | None = None
 try:
@@ -198,7 +195,7 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
 
 
 # ---------------------------------------------------------------------------
-# Time management, stop timer, pondering
+# Time management and stop timer
 # ---------------------------------------------------------------------------
 
 
@@ -229,34 +226,6 @@ def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]:
 
 def stop_search() -> None:
     CTRL[search.C_STOP] = 1
-
-
-def stop_pondering() -> None:
-    global ponder_thread
-    if ponder_thread is not None:
-        CTRL[search.C_STOP] = 1
-        ponder_thread.join()
-        ponder_thread = None
-    CTRL[search.C_STOP] = 0
-
-
-def ponder() -> None:
-    """Keep searching the position after our move until the next request arrives."""
-    try:
-        with search_lock:
-            if CTRL[search.C_STOP]:
-                return
-            iterative_deepening(1e9, False)
-    except Exception as exc:  # a ponder failure must never take the game down
-        print(f"ponder error: {exc!r}")
-
-
-def start_pondering() -> None:
-    global ponder_thread
-    CTRL[search.C_STOP] = 0
-    CTRL[search.C_US] = POS[0, core.P_SIDE]
-    ponder_thread = threading.Thread(target=ponder, daemon=True)
-    ponder_thread.start()
 
 
 # ---------------------------------------------------------------------------
@@ -330,7 +299,6 @@ def get_move(fen: str, time_left_ms: int) -> str:
 def numba_move(fen: str, time_left_ms: int) -> str:
     global n_hist
     start = time.perf_counter()
-    stop_pondering()
 
     board = chess.Board(fen)
     legal = list(board.legal_moves)
@@ -339,8 +307,8 @@ def numba_move(fen: str, time_left_ms: int) -> str:
 
     core.set_fen(POS, MB, fen, ACC)
     CTRL[search.C_US] = POS[0, core.P_SIDE]
-    CTRL[search.C_CONTEMPT] = 1 if time_left_ms > 15_000 else 0
-    CTRL[search.C_ROOT_SCORE] = 0  # the ponder search left the opponent's view here
+    CTRL[search.C_CONTEMPT] = 0
+    CTRL[search.C_ROOT_SCORE] = 0
     if n_hist < len(HIST_KEYS):
         HIST_KEYS[n_hist] = POS[0, core.P_KEY]
         n_hist += 1
@@ -356,8 +324,7 @@ def numba_move(fen: str, time_left_ms: int) -> str:
         timer.daemon = True
         timer.start()
         try:
-            with search_lock:
-                move_int = iterative_deepening(soft, True, time_left_ms > 30_000)
+            move_int = iterative_deepening(soft, True, time_left_ms > 30_000)
             search_ms = (time.perf_counter() - start) * 1000
             last_score = int(CTRL[search.C_ROOT_SCORE])
             if move_int:
@@ -368,21 +335,15 @@ def numba_move(fen: str, time_left_ms: int) -> str:
             print(f"search error: {exc!r}")
         finally:
             timer.cancel()
+            timer.join()
         if best is None:
             best = fallback_move(board)
 
-    # Record the position after our move for repetition detection, then ponder on it.
+    # Record the position after our move for repetition detection.
     move_int = core.encode_uci(POS, MB, best.uci())
-    if move_int and core.make_move(POS, MB, 0, move_int, ACC):
-        if n_hist < len(HIST_KEYS):
-            HIST_KEYS[n_hist] = POS[1, core.P_KEY]
-            n_hist += 1
-        POS[0, :] = POS[1, :]
-        MB[0, :] = MB[1, :]
-        ACC[0, :, :] = ACC[1, :, :]
-        board.push(best)
-        if not board.is_game_over():
-            start_pondering()
+    if move_int and n_hist < len(HIST_KEYS) and core.make_move(POS, MB, 0, move_int, ACC):
+        HIST_KEYS[n_hist] = POS[1, core.P_KEY]
+        n_hist += 1
     elapsed = (time.perf_counter() - start) * 1000
     print(
         f"played {best.uci()} score {last_score} in {elapsed:.0f}ms (search {search_ms:.0f}ms)",
