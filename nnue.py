@@ -1,4 +1,4 @@
-# mypy: disable-error-code="no-untyped-call"
+# mypy: disable-error-code="no-untyped-call,no-untyped-def,import-untyped,call-arg"
 """NNUE evaluation module for the AI Chessathon engine.
 
 Architecture: HalfKAv2_hm^ -> 256x2 -> 32 -> 32 -> 1 with 8 subnetwork buckets.
@@ -25,8 +25,161 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import llvmlite.ir as ir
 import numpy as np
 from numba import njit, types
+from numba.core.extending import intrinsic
+
+HAS_AVX2 = False
+try:
+    import llvmlite.binding as llvm
+
+    HAS_AVX2 = bool(llvm.get_host_cpu_features().get("avx2", False))
+except Exception:
+    pass
+
+if HAS_AVX2:
+
+    @intrinsic
+    def dot256_simd(typingctx: Any, u_arr_ty: Any, s_arr_ty: Any) -> Any:
+        sig = types.int32(u_arr_ty, s_arr_ty)
+
+        def codegen(context: Any, builder: Any, signature: Any, args: Any) -> Any:
+            u_arr = context.make_array(signature.args[0])(context, builder, args[0])
+            s_arr = context.make_array(signature.args[1])(context, builder, args[1])
+            u_raw = u_arr.data
+            s_raw = s_arr.data
+            mod = builder.module
+
+            v32i8 = ir.VectorType(ir.IntType(8), 32)
+            v16i16 = ir.VectorType(ir.IntType(16), 16)
+            v8i32 = ir.VectorType(ir.IntType(32), 8)
+
+            fn_madd_ub_sw_type = ir.FunctionType(v16i16, [v32i8, v32i8])
+            try:
+                fn_madd_ub_sw = mod.get_global("llvm.x86.avx2.pmadd.ub.sw")
+            except KeyError:
+                fn_madd_ub_sw = ir.Function(
+                    mod, fn_madd_ub_sw_type, name="llvm.x86.avx2.pmadd.ub.sw"
+                )
+
+            fn_madd_wd_type = ir.FunctionType(v8i32, [v16i16, v16i16])
+            try:
+                fn_madd_wd = mod.get_global("llvm.x86.avx2.pmadd.wd")
+            except KeyError:
+                fn_madd_wd = ir.Function(mod, fn_madd_wd_type, name="llvm.x86.avx2.pmadd.wd")
+
+            ones_list = [ir.Constant(ir.IntType(16), 1) for _ in range(16)]
+            ones_vec = ir.Constant(v16i16, ones_list)
+
+            zeros_list = [ir.Constant(ir.IntType(32), 0) for _ in range(8)]
+            acc = ir.Constant(v8i32, zeros_list)
+
+            v32i8_ptr_ty = ir.PointerType(v32i8)
+            u_vec_ptr = builder.bitcast(u_raw, v32i8_ptr_ty)
+            s_vec_ptr = builder.bitcast(s_raw, v32i8_ptr_ty)
+
+            for i in range(8):
+                idx = ir.Constant(ir.IntType(32), i)
+                u_p = builder.gep(u_vec_ptr, [idx])
+                s_p = builder.gep(s_vec_ptr, [idx])
+                u_val = builder.load(u_p, align=1)
+                s_val = builder.load(s_p, align=1)
+
+                prod16 = builder.call(fn_madd_ub_sw, [u_val, s_val])
+                prod32 = builder.call(fn_madd_wd, [prod16, ones_vec])
+                acc = builder.add(acc, prod32)
+
+            fn_reduce_type = ir.FunctionType(ir.IntType(32), [v8i32])
+            try:
+                fn_reduce = mod.get_global("llvm.vector.reduce.add.v8i32")
+            except KeyError:
+                fn_reduce = ir.Function(
+                    mod, fn_reduce_type, name="llvm.vector.reduce.add.v8i32"
+                )
+
+            return builder.call(fn_reduce, [acc])
+
+        return sig, codegen
+
+    @intrinsic
+    def dot64_simd(typingctx: Any, u_arr_ty: Any, s_arr_ty: Any) -> Any:
+        sig = types.int32(u_arr_ty, s_arr_ty)
+
+        def codegen(context: Any, builder: Any, signature: Any, args: Any) -> Any:
+            u_arr = context.make_array(signature.args[0])(context, builder, args[0])
+            s_arr = context.make_array(signature.args[1])(context, builder, args[1])
+            u_raw = u_arr.data
+            s_raw = s_arr.data
+            mod = builder.module
+
+            v32i8 = ir.VectorType(ir.IntType(8), 32)
+            v16i16 = ir.VectorType(ir.IntType(16), 16)
+            v8i32 = ir.VectorType(ir.IntType(32), 8)
+
+            fn_madd_ub_sw_type = ir.FunctionType(v16i16, [v32i8, v32i8])
+            try:
+                fn_madd_ub_sw = mod.get_global("llvm.x86.avx2.pmadd.ub.sw")
+            except KeyError:
+                fn_madd_ub_sw = ir.Function(
+                    mod, fn_madd_ub_sw_type, name="llvm.x86.avx2.pmadd.ub.sw"
+                )
+
+            fn_madd_wd_type = ir.FunctionType(v8i32, [v16i16, v16i16])
+            try:
+                fn_madd_wd = mod.get_global("llvm.x86.avx2.pmadd.wd")
+            except KeyError:
+                fn_madd_wd = ir.Function(mod, fn_madd_wd_type, name="llvm.x86.avx2.pmadd.wd")
+
+            ones_list = [ir.Constant(ir.IntType(16), 1) for _ in range(16)]
+            ones_vec = ir.Constant(v16i16, ones_list)
+
+            zeros_list = [ir.Constant(ir.IntType(32), 0) for _ in range(8)]
+            acc = ir.Constant(v8i32, zeros_list)
+
+            v32i8_ptr_ty = ir.PointerType(v32i8)
+            u_vec_ptr = builder.bitcast(u_raw, v32i8_ptr_ty)
+            s_vec_ptr = builder.bitcast(s_raw, v32i8_ptr_ty)
+
+            for i in range(2):
+                idx = ir.Constant(ir.IntType(32), i)
+                u_p = builder.gep(u_vec_ptr, [idx])
+                s_p = builder.gep(s_vec_ptr, [idx])
+                u_val = builder.load(u_p, align=1)
+                s_val = builder.load(s_p, align=1)
+
+                prod16 = builder.call(fn_madd_ub_sw, [u_val, s_val])
+                prod32 = builder.call(fn_madd_wd, [prod16, ones_vec])
+                acc = builder.add(acc, prod32)
+
+            fn_reduce_type = ir.FunctionType(ir.IntType(32), [v8i32])
+            try:
+                fn_reduce = mod.get_global("llvm.vector.reduce.add.v8i32")
+            except KeyError:
+                fn_reduce = ir.Function(
+                    mod, fn_reduce_type, name="llvm.vector.reduce.add.v8i32"
+                )
+
+            return builder.call(fn_reduce, [acc])
+
+        return sig, codegen
+
+else:
+
+    @njit(fastmath=True, nogil=True)
+    def dot256_simd(u: np.ndarray, s: np.ndarray) -> int:
+        tot = 0
+        for k in range(256):
+            tot += int(u[k]) * int(s[k])
+        return tot
+
+    @njit(fastmath=True, nogil=True)
+    def dot64_simd(u: np.ndarray, s: np.ndarray) -> int:
+        tot = 0
+        for k in range(64):
+            tot += int(u[k]) * int(s[k])
+        return tot
+
 
 
 def i64(v: int) -> int:
@@ -187,12 +340,9 @@ OUT_BIASES: np.ndarray = np.stack(
     [_WEIGHT_DICT[f"b{b}_out_bias"].reshape(1)[0] for b in range(NUM_BUCKETS)], axis=0
 ).astype(np.int32, copy=False)
 
-# float32 copies for the forward pass: exact for these magnitudes (all sums < 2**24) and
-# they vectorise to fused multiply-adds, where int32 multiplies do not.
-L1_WEIGHTS_F: np.ndarray = np.ascontiguousarray(L1_WEIGHTS.astype(np.float32))
-L1_BIASES_F: np.ndarray = np.ascontiguousarray(L1_BIASES.astype(np.float32))
-L2_WEIGHTS_F: np.ndarray = np.ascontiguousarray(L2_WEIGHTS.astype(np.float32))
-L2_BIASES_F: np.ndarray = np.ascontiguousarray(L2_BIASES.astype(np.float32))
+# Native int8/int32 weights are used directly in the feedforward pass via
+# native int8/int16 SIMD instructions (VPMADDUBSW / VPMADDWD), avoiding
+# any float32 cast overhead and packing 4x more elements per vector register.
 
 
 # ---------------------------------------------------------------------------
@@ -257,11 +407,15 @@ SIG_UPDATE = [
     types.void(_A2, _M2, types.int64, types.int64, _ACC, _W_RO, _B_RO),
     types.void(_A2, _M2, types.int64, types.int64, _ACC, _W_RW, _B_RW),
 ]
+_W1 = _types.Array(types.int8, 3, "C", readonly=True)
+_B1 = _types.Array(types.int32, 2, "C", readonly=True)
+_W2 = _types.Array(types.int8, 3, "C", readonly=True)
+_B2 = _types.Array(types.int32, 2, "C", readonly=True)
+_W_OUT = _types.Array(types.int8, 2, "C", readonly=True)
+_B_OUT = _types.Array(types.int32, 1, "C", readonly=True)
 SIG_FORWARD = types.int64(
     _ACC, types.int64, types.int64, types.int64, types.int64, types.int64,
-    _types.Array(types.float32, 3, "C", readonly=True), _types.Array(types.float32, 2, "C", readonly=True),
-    _types.Array(types.float32, 3, "C", readonly=True), _types.Array(types.float32, 2, "C", readonly=True),
-    _types.Array(types.int8, 2, "C", readonly=True), _types.Array(types.int32, 1, "C", readonly=True),
+    _W1, _B1, _W2, _B2, _W_OUT, _B_OUT,
 )
 SIG_EVAL = types.int64(_A2, _M2, types.int64, _ACC)
 
@@ -419,75 +573,65 @@ def nnue_forward(
     out_weights: np.ndarray,
     out_biases: np.ndarray,
 ) -> int:
-    """Quantised forward pass through the selected bucket.
-
-    Layers 1 and 2 run in float32: every intermediate is an integer below 2**24, so the
-    result is bit-identical to the integer version, and the loops compile to fused
-    multiply-adds instead of 32-bit integer multiplies (about 40% faster).
-    """
+    """Quantised forward pass through the selected bucket using int8 SIMD."""
     us = side_to_move
     them = 1 - us
 
-    l0 = np.empty(256, dtype=np.float32)
+    l0 = np.empty(256, dtype=np.uint8)
     for i in range(128):
-        v0 = np.int32(acc[ply, us, i])
+        v0 = int(acc[ply, us, i])
         v0 = 0 if v0 < 0 else (255 if v0 > 255 else v0)
-        v1 = np.int32(acc[ply, us, 128 + i])
+        v1 = int(acc[ply, us, 128 + i])
         v1 = 0 if v1 < 0 else (255 if v1 > 255 else v1)
-        l0[i] = np.float32((v0 * v1) >> 9)
-        v2 = np.int32(acc[ply, them, i])
-        v2 = 0 if v2 < 0 else (255 if v2 > 255 else v2)
-        v3 = np.int32(acc[ply, them, 128 + i])
-        v3 = 0 if v3 < 0 else (255 if v3 > 255 else v3)
-        l0[128 + i] = np.float32((v2 * v3) >> 9)
+        l0[i] = np.uint8((v0 * v1) >> 9)
 
-    l1x = np.empty(64, dtype=np.float32)
+        v2 = int(acc[ply, them, i])
+        v2 = 0 if v2 < 0 else (255 if v2 > 255 else v2)
+        v3 = int(acc[ply, them, 128 + i])
+        v3 = 0 if v3 < 0 else (255 if v3 > 255 else v3)
+        l0[128 + i] = np.uint8((v2 * v3) >> 9)
+
+    l1x = np.empty(64, dtype=np.uint8)
     s1_30 = np.int64(0)
     s1_31 = np.int64(0)
     for j in range(32):
-        s = l1_biases[bucket, j]
-        for k in range(256):
-            s += l0[k] * l1_weights[bucket, j, k]
+        s = int(l1_biases[bucket, j]) + dot256_simd(l0, l1_weights[bucket, j])
         si = np.int64(s)
         if j == 30:
             s1_30 = si
         elif j == 31:
             s1_31 = si
-        v = si >> 7
+        v = int(si >> 7)
         sqr = (v * v) >> 7
         if sqr > 127:
             sqr = 127
-        l1x[j] = np.float32(sqr)
+        l1x[j] = np.uint8(sqr)
         if v < 0:
             v = 0
         elif v > 127:
             v = 127
-        l1x[32 + j] = np.float32(v)
+        l1x[32 + j] = np.uint8(v)
 
     skip = s1_30 - s1_31
 
-    l2x = np.empty(64, dtype=np.float32)
+    l2x = np.empty(64, dtype=np.uint8)
     for j in range(32):
-        s = l2_biases[bucket, j]
-        for k in range(64):
-            s += l1x[k] * l2_weights[bucket, j, k]
+        s = int(l2_biases[bucket, j]) + dot64_simd(l1x, l2_weights[bucket, j])
         si = np.int64(s)
-        v = si >> 6
+        v = int(si >> 6)
         sqr = (v * v) >> 7
         if sqr > 127:
             sqr = 127
-        l2x[j] = np.float32(sqr)
+        l2x[j] = np.uint8(sqr)
         if v < 0:
             v = 0
         elif v > 127:
             v = 127
-        l2x[32 + j] = np.float32(v)
+        l2x[32 + j] = np.uint8(v)
 
     s3 = np.int64(out_biases[bucket])
-    for k in range(64):
-        s3 += np.int64(l1x[k]) * np.int64(out_weights[bucket, k])
-    for k in range(64):
-        s3 += np.int64(l2x[k]) * np.int64(out_weights[bucket, 64 + k])
+    s3 += np.int64(dot64_simd(l1x, out_weights[bucket, :64]))
+    s3 += np.int64(dot64_simd(l2x, out_weights[bucket, 64:]))
 
     s_total = s3 + skip
     ls_score = (s_total * 600) // 16384
@@ -538,10 +682,10 @@ def evaluate_nnue(
         bucket,
         psqt_us,
         psqt_them,
-        L1_WEIGHTS_F,
-        L1_BIASES_F,
-        L2_WEIGHTS_F,
-        L2_BIASES_F,
+        L1_WEIGHTS,
+        L1_BIASES,
+        L2_WEIGHTS,
+        L2_BIASES,
         OUT_WEIGHTS,
         OUT_BIASES,
     )

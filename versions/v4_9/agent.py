@@ -121,7 +121,9 @@ def promote(move: int, n_root: int) -> None:
             return
 
 
-def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = True) -> int:
+def iterative_deepening(
+    soft_seconds: float, verbose: bool, may_extend: bool = True, hard_seconds: float = 0.0
+) -> int:
     """Deepen until the soft budget says another iteration will not fit, or stop is set."""
     start = time.perf_counter()
     n_root = int(search.legal_root_moves(POS, MB, MOVES, ROOT_MOVES, ACC))
@@ -133,13 +135,17 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
         promote(int(TT_DATA[idx]) & 0x3FFFF, n_root)
     best_move = int(ROOT_MOVES[0])
     best_score = 0
+    prev_score = 0
     stable = 0
+    last_iter_time = 0.0
+    elapsed = 0.0
     CTRL[search.C_NODES] = 0
     CTRL[search.C_SELDEPTH] = 0
     STACK[:, :] = 0
     for depth in range(1, MAX_DEPTH + 1):
+        t_iter_start = time.perf_counter()
         if depth >= 4:
-            delta = 25
+            delta = 20
             alpha = max(-search.INF, best_score - delta)
             beta = min(search.INF, best_score + delta)
         else:
@@ -170,9 +176,12 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
         if found:
             stable = stable + 1 if found == best_move else 0
             best_move = found
+            prev_score = best_score
             best_score = score
             promote(found, n_root)
-        elapsed = time.perf_counter() - start
+        now = time.perf_counter()
+        elapsed = now - start
+        last_iter_time = now - t_iter_start
         if verbose and depth % 5 == 0:  # keep the platform log short
             print(
                 f"depth {depth}/{int(CTRL[search.C_SELDEPTH])} score {score} "
@@ -183,11 +192,17 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
         if abs(score) >= search.MATE_BOUND and depth >= 8:
             break
         budget = soft_seconds
-        if stable >= 3:
-            budget *= 0.75
-        elif stable == 0 and depth >= 5 and may_extend:
-            budget *= 1.2
-        if elapsed >= 0.6 * budget:
+        if depth >= 12 and stable >= 4:
+            budget *= 0.85
+        elif depth >= 5 and may_extend:
+            if stable == 0:
+                budget *= 1.35
+            elif prev_score - best_score >= 25:
+                budget *= 1.25
+        if hard_seconds > 0:
+            budget = min(budget, hard_seconds * 0.75)
+
+        if elapsed >= 0.70 * budget:
             break
     return best_move
 
@@ -200,19 +215,19 @@ def iterative_deepening(soft_seconds: float, verbose: bool, may_extend: bool = T
 def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]:
     """Return (soft, hard) budgets in seconds.
 
-    The search stops at the first iteration boundary past 0.6 * soft, so it typically
-    spends about half of `soft`. Sized to spend reasonably early (~5s on full board)
-    while preserving a 25-35s reserve at move 50 so endgames never starve.
+    Sized to spend appropriately in the opening/middlegame (~3.5-5.5s)
+    while preserving a healthy 20-30s reserve for endgames.
     """
     non_pawn = (board.occupied & ~board.pawns & ~board.kings).bit_count()
-    moves_to_go = max(16, 10 + non_pawn)  # 24 on a full board, 16 in the endgame
-    soft = time_left_ms / moves_to_go + min(0.7 * INCREMENT_MS, 0.1 * time_left_ms)
-    soft = min(soft, time_left_ms * 0.2)
-    fraction = 0.25 if time_left_ms > 10000 else 0.2
-    hard = min(1.8 * soft, time_left_ms * fraction, time_left_ms - 150.0)
-    if time_left_ms < 2500:
-        # Emergency: the increment refills faster than this spends, so the clock recovers.
-        hard = min(hard, time_left_ms * 0.15)
+    moves_to_go = max(14, 8 + non_pawn)
+    base = time_left_ms / moves_to_go
+    inc = min(0.8 * INCREMENT_MS, 0.08 * time_left_ms)
+    soft = base + inc
+    soft = min(soft, time_left_ms * 0.22)
+    fraction = 0.30 if time_left_ms > 10000 else 0.20
+    hard = min(2.5 * soft, time_left_ms * fraction, time_left_ms - 150.0)
+    if time_left_ms < 3000:
+        hard = min(hard, time_left_ms * 0.18)
         soft = min(soft, hard * 0.5)
     hard = max(hard, 20.0)
     soft = min(soft, hard)
@@ -238,7 +253,7 @@ def ponder() -> None:
         with search_lock:
             if CTRL[search.C_STOP]:
                 return
-            iterative_deepening(1e9, False)
+            iterative_deepening(1e9, False, False, 1e9)
     except Exception as exc:  # a ponder failure must never take the game down
         print(f"ponder error: {exc!r}")
 
@@ -350,7 +365,7 @@ def numba_move(fen: str, time_left_ms: int) -> str:
         timer.start()
         try:
             with search_lock:
-                move_int = iterative_deepening(soft, True, time_left_ms > 30_000)
+                move_int = iterative_deepening(soft, True, time_left_ms > 30_000, hard)
             search_ms = (time.perf_counter() - start) * 1000
             last_score = int(CTRL[search.C_ROOT_SCORE])
             if move_int:
