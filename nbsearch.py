@@ -86,6 +86,13 @@ C_US = 7  # our colour in the game, for draw contempt
 H_HISTORY = 0  # side * 4096 + from * 64 + to
 H_COUNTER = 1  # side * 4096 + prev_from * 64 + prev_to -> move
 H_KILLER = 2  # ply * 2 + slot
+H_CORR_PAWN = 3  # side * 8192 + pawn-structure hash -> static eval correction (grain 256)
+H_CORR_MAT = 4  # side * 8192 + material hash -> static eval correction (grain 256)
+CORR_MASK = 8191
+CORR_GRAIN = 256
+CORR_MAX = 64 * CORR_GRAIN
+CORR_HASH_A = 0x2545F4914F6CDD1D
+CORR_HASH_B = 0x369DEA0F31A53F85
 
 # stack array columns (int32[MAX_PLY, 4])
 S_EVAL = 0
@@ -225,7 +232,46 @@ def king_dist(a: int, b: int) -> int:
 @njit("int64(int64[:, ::1], int8[:, ::1], int64, int16[:, :, ::1])", cache=False, nogil=True)
 def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int, acc: np.ndarray) -> int:
     """Static evaluation from the side to move's point of view, in centipawns."""
-    return evaluate_nnue(pos, mb, ply, acc)
+    v = evaluate_nnue(pos, mb, ply, acc)
+    phase = pos[ply, P_PHASE]
+    if phase <= 8 and v != 0:
+        # Known drawish endings after classical Stockfish: scale toward zero, tapered by phase.
+        side = pos[ply, P_SIDE]
+        strong = side if v > 0 else 1 - side
+        weak = 1 - strong
+        ps = popcount(pos[ply, 6 * strong])
+        bs = popcount(pos[ply, 6 * strong + 2])
+        bw = popcount(pos[ply, 6 * weak + 2])
+        npm_s = (
+            781 * popcount(pos[ply, 6 * strong + 1])
+            + 825 * bs
+            + 1276 * popcount(pos[ply, 6 * strong + 3])
+            + 2538 * popcount(pos[ply, 6 * strong + 4])
+        )
+        npm_w = (
+            781 * popcount(pos[ply, 6 * weak + 1])
+            + 825 * bw
+            + 1276 * popcount(pos[ply, 6 * weak + 3])
+            + 2538 * popcount(pos[ply, 6 * weak + 4])
+        )
+        sf = 64
+        if ps == 0 and npm_s - npm_w <= 825:
+            sf = 0 if npm_s < 1276 else (4 if npm_w <= 825 else 14)
+        elif (
+            bs == 1
+            and bw == 1
+            and ((pos[ply, 6 * strong + 2] & LIGHT_SQUARES) != 0)
+            != ((pos[ply, 6 * weak + 2] & LIGHT_SQUARES) != 0)
+        ):
+            if npm_s == 825 and npm_w == 825:
+                sf = 24 + 3 * ps
+            else:
+                sf = 22 + 3 * popcount(pos[ply, P_OCC_W + strong])
+        elif ps <= 1:
+            sf = 36 + 7 * ps
+        if sf < 64:
+            v = v * (sf * (24 - phase) + 64 * phase) // 1536
+    return v
 
 
 @njit("int64(int64[:, ::1], int8[:, ::1], int64)", cache=False, nogil=True)
@@ -845,6 +891,51 @@ def draw_value(pos: np.ndarray, ply: int, ctrl: np.ndarray) -> int:
     return -CONTEMPT if pos[ply, P_SIDE] == ctrl[C_US] else CONTEMPT
 
 
+@njit("int64(int64[:, ::1], int64)", cache=False, nogil=True)
+def corr_pawn_index(pos: np.ndarray, ply: int) -> int:
+    h = pos[ply, 0] * CORR_HASH_A + pos[ply, 6] * CORR_HASH_B
+    h ^= h >> 29
+    h *= CORR_HASH_A
+    return pos[ply, P_SIDE] * 8192 + ((h >> 20) & CORR_MASK)
+
+
+@njit("int64(int64[:, ::1], int64)", cache=False, nogil=True)
+def corr_material_index(pos: np.ndarray, ply: int) -> int:
+    h = 0
+    for p in range(12):
+        if p != 5 and p != 11:
+            h = h * 11 + popcount(pos[ply, p])
+    h *= CORR_HASH_B
+    h ^= h >> 29
+    h *= CORR_HASH_A
+    return pos[ply, P_SIDE] * 8192 + ((h >> 20) & CORR_MASK)
+
+
+@njit("int64(int32[:, ::1], int64[:, ::1], int64)", cache=False, nogil=True)
+def eval_correction(heur: np.ndarray, pos: np.ndarray, ply: int) -> int:
+    """Learned static-eval bias for this pawn structure and material balance, in centipawns."""
+    return (
+        heur[H_CORR_PAWN, corr_pawn_index(pos, ply)] + heur[H_CORR_MAT, corr_material_index(pos, ply)]
+    ) >> 9
+
+
+@njit("void(int32[:, ::1], int64[:, ::1], int64, int64, int64)", cache=False, nogil=True)
+def update_correction(heur: np.ndarray, pos: np.ndarray, ply: int, diff: int, depth: int) -> None:
+    """Move both tables toward (search score - raw static eval), weighted by depth."""
+    w = depth + 1
+    if w > 16:
+        w = 16
+    target = diff * CORR_GRAIN
+    if target > CORR_MAX:
+        target = CORR_MAX
+    elif target < -CORR_MAX:
+        target = -CORR_MAX
+    i = corr_pawn_index(pos, ply)
+    heur[H_CORR_PAWN, i] = (heur[H_CORR_PAWN, i] * (256 - w) + target * w) >> 8
+    i = corr_material_index(pos, ply)
+    heur[H_CORR_MAT, i] = (heur[H_CORR_MAT, i] * (256 - w) + target * w) >> 8
+
+
 @njit(SIG_QSEARCH, cache=False, nogil=True)
 def qsearch(
     pos: np.ndarray,
@@ -896,11 +987,13 @@ def qsearch(
 
     checked = in_check(pos, ply)
     stand_pat = -INF
+    raw_eval = -INF
     if checked:
         best = -INF
         n = gen_moves(pos, mb, ply, moves, False)
     else:
-        stand_pat = tt_eval if has_eval else evaluate(pos, mb, ply, acc)
+        raw_eval = tt_eval if has_eval else evaluate(pos, mb, ply, acc)
+        stand_pat = raw_eval + eval_correction(heur, pos, ply)
         if stand_pat >= beta:
             return stand_pat
         if stand_pat > alpha:
@@ -967,7 +1060,7 @@ def qsearch(
         flag = FLAG_LOWER
     elif best <= original_alpha:
         flag = FLAG_UPPER
-    tt_store(tt_key, tt_data, key, best_move, score_to_tt(best, ply), stand_pat, 0, flag)
+    tt_store(tt_key, tt_data, key, best_move, score_to_tt(best, ply), raw_eval, 0, flag)
     return best
 
 
@@ -1074,11 +1167,15 @@ def negamax(
     pv_true = is_pv or not is_pv  # noqa: SIM221
     no_excl = excluded - excluded
 
+    raw_eval = -INF
+    corrected = -INF
     if checked:
         static_eval = -INF
         improving = False
     else:
-        static_eval = tt_eval if tt_eval != -INF else evaluate(pos, mb, ply, acc)
+        raw_eval = tt_eval if tt_eval != -INF else evaluate(pos, mb, ply, acc)
+        corrected = raw_eval + eval_correction(heur, pos, ply)
+        static_eval = corrected
         if (
             tt_flag == FLAG_EXACT
             or (tt_flag == FLAG_LOWER and tt_score > static_eval)
@@ -1486,8 +1583,21 @@ def negamax(
     elif best_score <= original_alpha:
         flag = FLAG_UPPER
     if excluded == 0:
+        best_flag = (best_move >> 15) & 7
+        if (
+            not checked
+            and abs(best_score) < MATE_BOUND
+            and best_flag != FLAG_CAPTURE
+            and best_flag != FLAG_EP
+            and (
+                flag == FLAG_EXACT
+                or (flag == FLAG_LOWER and best_score > corrected)
+                or (flag == FLAG_UPPER and best_score < corrected)
+            )
+        ):
+            update_correction(heur, pos, ply, best_score - raw_eval, depth)
         tt_store(
-            tt_key, tt_data, key, best_move, score_to_tt(best_score, ply), static_eval, depth, flag
+            tt_key, tt_data, key, best_move, score_to_tt(best_score, ply), raw_eval, depth, flag
         )
     return best_score
 
@@ -1657,7 +1767,7 @@ def new_search_arrays() -> dict[str, np.ndarray]:
         "scores": np.zeros((MAX_PLY + 2, MAX_MOVES), dtype=np.int32),
         "tt_key": np.zeros(TT_SIZE, dtype=np.int64),
         "tt_data": np.zeros(TT_SIZE, dtype=np.int64),
-        "heur": np.zeros((3, 8192), dtype=np.int32),
+        "heur": np.zeros((5, 16384), dtype=np.int32),
         "stack": np.zeros((MAX_PLY + 2, 4), dtype=np.int32),
         "hist_keys": np.zeros(1024, dtype=np.int64),
         "ctrl": np.zeros(8, dtype=np.int64),
