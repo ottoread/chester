@@ -1,6 +1,4 @@
 # mypy: disable-error-code="no-untyped-call,no-untyped-def,import-untyped,call-arg"
-
-
 from __future__ import annotations
 
 from pathlib import Path

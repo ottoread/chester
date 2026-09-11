@@ -121,7 +121,7 @@ def promote(move: int, n_root: int) -> None:
             return
 
 
-def iterative_deepening(
+def iterative_deepening( #main search process, pushing the search deeper
     soft_seconds: float, verbose: bool, may_extend: bool = True, hard_seconds: float = 0.0
 ) -> int:
     """Deepen until the soft budget says another iteration will not fit, or stop is set."""
@@ -209,11 +209,12 @@ def iterative_deepening(
 # ---------------------------------------------------------------------------
 
 
-def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]:
-    """Return (soft, hard) budgets in seconds.
+def time_budget(board: chess.Board, time_left_ms: int) -> tuple[float, float]: #
+    """Return (soft - ideal, hard - absolute maximum) budgets in seconds.
 
     Sized to spend appropriately in the opening/middlegame (~3.5-5.5s)
     while preserving a healthy 20-30s reserve for endgames.
+    If the remaining clock time drops below 3 seconds (3000 ms), the engine goes into a panic mode where the hard budget is strictly capped at 18% of the remaining time, and the soft budget is reduced to a maximum of 50% of that new hard budget.
     """
     non_pawn = (board.occupied & ~board.pawns & ~board.kings).bit_count()
     moves_to_go = max(14, 8 + non_pawn)
@@ -268,7 +269,7 @@ def start_pondering() -> None:
 # ---------------------------------------------------------------------------
 
 
-def tablebase_move(board: chess.Board) -> chess.Move | None:
+def tablebase_move(board: chess.Board) -> chess.Move | None: #endgame tablebase check
     if TABLEBASE is None or board.occupied.bit_count() > 5:
         return None
     try:
@@ -314,7 +315,7 @@ def tablebase_move(board: chess.Board) -> chess.Move | None:
 # ---------------------------------------------------------------------------
 
 
-def fallback_move(board: chess.Board) -> chess.Move:
+def fallback_move(board: chess.Board) -> chess.Move: #never lose to a crash, always submit a valid move
     captures = list(board.generate_legal_captures())
     if captures:
         return captures[0]
@@ -366,7 +367,7 @@ def numba_move(fen: str, time_left_ms: int) -> str:
             search_ms = (time.perf_counter() - start) * 1000
             last_score = int(CTRL[search.C_ROOT_SCORE])
             if move_int:
-                candidate = chess.Move.from_uci(core.move_to_uci(move_int))
+                candidate = chess.Move.from_uci(core.move_to_uci(move_int)) #checks that the given move is legal
                 if candidate in legal:
                     best = candidate
         except Exception as exc:  # never lose a game to a crash
@@ -401,7 +402,7 @@ def numba_move(fen: str, time_left_ms: int) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _warm_up() -> None:
+def _warm_up() -> None: #executes a warm-up routine at import time to ensure all performance-critical functions are JIT-compiled by Numba within 90 seconds and allocates numpy arrays for game state, history and search
     t0 = time.perf_counter()
     core.set_fen(POS, MB, chess.STARTING_FEN, ACC)
     n_root = int(search.legal_root_moves(POS, MB, MOVES, ROOT_MOVES, ACC))
