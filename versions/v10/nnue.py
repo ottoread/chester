@@ -1,25 +1,4 @@
 # mypy: disable-error-code="no-untyped-call,no-untyped-def,import-untyped,call-arg"
-"""NNUE evaluation module for the AI Chessathon engine.
-
-Architecture: HalfKAv2_hm^ -> 256x2 -> 32 -> 32 -> 1 with 8 subnetwork buckets.
-Input features: 22,528 (32 horizontally folded king buckets * 11 piece types * 64 squares).
-Piece encoding: 11 piece types (0..9 non-king pieces, 10 for both kings).
-Subnetwork buckets: 8 buckets selected by `(piece_count - 1) // 4`.
-Quantization:
-- ft_bias: int16 (256,)
-- ft_weight: int16 (22528, 256)
-- psqt_weight: int32 (22528, 8)
-- 8 Buckets (0..7):
-  * l1_weight: int8 (32, 256)
-  * l1_bias: int32 (32,)
-  * l2_weight: int8 (32, 64)
-  * l2_bias: int32 (32,)
-  * out_weight: int8 (128,)
-  * out_bias: int32 (1,)
-
-All hot paths are compiled with @njit(fastmath=True, nogil=True).
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -41,7 +20,7 @@ except Exception:
 if HAS_AVX2:
 
     @intrinsic
-    def dot256_simd(typingctx: Any, u_arr_ty: Any, s_arr_ty: Any) -> Any:
+    def dot256_simd(typingctx: Any, u_arr_ty: Any, s_arr_ty: Any) -> Any:      #this just takes the 256 inputs then multiplies each of them by the weights (its just dot product) it uses avx2 to do a ll of it in only 24 insturctions so its fast af
         sig = types.int32(u_arr_ty, s_arr_ty)
 
         def codegen(context: Any, builder: Any, signature: Any, args: Any) -> Any:
@@ -103,7 +82,7 @@ if HAS_AVX2:
         return sig, codegen
 
     @intrinsic
-    def dot64_simd(typingctx: Any, u_arr_ty: Any, s_arr_ty: Any) -> Any:
+    def dot64_simd(typingctx: Any, u_arr_ty: Any, s_arr_ty: Any) -> Any:                  #same as above but w 64 pairs instead of 256, does L2 + Output layer
         sig = types.int32(u_arr_ty, s_arr_ty)
 
         def codegen(context: Any, builder: Any, signature: Any, args: Any) -> Any:
@@ -182,7 +161,8 @@ else:
 
 
 
-def i64(v: int) -> int:
+
+def i64(v: int) -> int:            #this gets rid of pythons awful integer representation and replaces it with C representation so it can't overflow 
     v &= (1 << 64) - 1
     return v - (1 << 64) if v >= (1 << 63) else v
 
@@ -194,12 +174,12 @@ for _i in range(64):
 
 
 @njit(fastmath=True, inline="always")
-def lsb(x: int) -> int:
+def lsb(x: int) -> int:                                    #This just finds the first piece on the bitboard by instantly returning the square by multiplying instead of looping
     return int(DEBRUIJN_INDEX[(((x & -x) * DEBRUIJN) >> 58) & 63])
 
 
 @njit(fastmath=True, inline="always")
-def popcount(x: int) -> int:
+def popcount(x: int) -> int:                                  #how many pieces are on the board 
     x = x - ((x >> 1) & 0x5555555555555555)
     x = (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333)
     x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F
@@ -226,9 +206,7 @@ FLAG_DOUBLE = 2
 FLAG_EP = 3
 FLAG_CASTLE = 4
 
-# HalfKAv2_hm KingBuckets: maps (ksq ^ orient_mask) -> bucket in 0..31
-# King squares on files 0..3 are folded horizontally to 4..7.
-# fmt: off
+
 KING_BUCKETS = np.array([
     -1, -1, -1, -1, 31, 30, 29, 28,
     -1, -1, -1, -1, 27, 26, 25, 24,
@@ -239,14 +217,7 @@ KING_BUCKETS = np.array([
     -1, -1, -1, -1,  7,  6,  5,  4,
     -1, -1, -1, -1,  3,  2,  1,  0,
 ], dtype=np.int32)
-# fmt: on
 
-# Map engine piece encoding (WP=0, WN=1, WB=2, WR=3, WQ=4, WK=5,
-#                            BP=6, BN=7, BB=8, BR=9, BQ=10, BK=11)
-# to HalfKAv2_hm 11-piece index:
-# Friendly pieces (WP, WN, WB, WR, WQ) -> 0, 2, 4, 6, 8
-# Enemy pieces (BP, BN, BB, BR, BQ)    -> 1, 3, 5, 7, 9
-# Kings (WK, BK)                        -> 10
 PIECE_TO_CODE = np.array([
     [0, 2, 4, 6, 8, 10, 1, 3, 5, 7, 9, 10],  # White perspective
     [1, 3, 5, 7, 9, 10, 0, 2, 4, 6, 8, 10],  # Black perspective
@@ -271,8 +242,7 @@ elif not WEIGHTS_PATH.is_file() and (_HERE / "weights" / "weights.npz").is_file(
 CKPT_PATH = _HERE / "last.ckpt"
 
 
-def create_dummy_weights(path: Path | str | None = None) -> dict[str, np.ndarray]:
-    """Create deterministic dummy weights if no weights file exists."""
+def create_dummy_weights(path: Path | str | None = None) -> dict[str, np.ndarray]:                        #if our weights get sabotaged, it'll make fake ones so it'll still run :D
     rng = np.random.default_rng(20260906)
     weights: dict[str, np.ndarray] = {
         "ft_bias": rng.integers(-10, 10, size=256, dtype=np.int16),
@@ -290,8 +260,7 @@ def create_dummy_weights(path: Path | str | None = None) -> dict[str, np.ndarray
     return weights
 
 
-def load_quantized_weights(path: Path | str) -> dict[str, np.ndarray]:
-    """Load quantized weights from weights.npz."""
+def load_quantized_weights(path: Path | str) -> dict[str, np.ndarray]:                                  #loads the weights from disk, unpacks em into memory when it starts
     target_path = Path(path)
     if not target_path.is_file():
         print(f"[NNUE] '{target_path.name}' not found, creating dummy weights.", flush=True)
@@ -353,28 +322,7 @@ OUT_BIASES: np.ndarray = np.stack(
 
 
 @njit("int64(int64, int64, int64, int64)", fastmath=True, inline="always")
-def feature_index(pov: int, ksq: int, piece: int, sq: int) -> int:
-    """Exact HalfKAv2_hm feature index calculation for 11 piece types.
-
-    White POV:
-      - kfile = ksq % 8
-      - orient_mask = 7 if kfile < 4 else 0
-      - o_ksq = ksq ^ orient_mask
-      - o_sq = sq ^ orient_mask
-      - k_bucket = KING_BUCKETS[o_ksq]
-      - p_idx = PIECE_TO_CODE[WHITE, piece]
-      - index = k_bucket * 704 + p_idx * 64 + o_sq
-
-    Black POV:
-      - Board flipped vertically (sq ^ 56), pieces inverted.
-      - kfile = ksq % 8
-      - orient_mask = 56 ^ (7 if kfile < 4 else 0)
-      - o_ksq = ksq ^ orient_mask
-      - o_sq = sq ^ orient_mask
-      - k_bucket = KING_BUCKETS[o_ksq]
-      - p_idx = PIECE_TO_CODE[BLACK, piece]
-      - index = k_bucket * 704 + p_idx * 64 + o_sq
-    """
+def feature_index(pov: int, ksq: int, piece: int, sq: int) -> int:                                   #Looks up the weight through the colour, friendly king location, what piece and where it is
     if pov == WHITE:
         orient_mask = 7 if (ksq & 7) < 4 else 0
         p_idx = PIECE_TO_CODE[WHITE, piece]
@@ -391,9 +339,6 @@ def feature_index(pov: int, ksq: int, piece: int, sq: int) -> int:
 
 _types: Any = types
 
-# Explicit signatures: one compile per function, inside the init budget. Weight arrays reach
-# the jitted code as module globals, which numba types as read-only, so those take the
-# read-only variants; refresh_accumulator is also called from Python with writable arrays.
 _A2 = _types.Array(types.int64, 2, "C")
 _M2 = _types.Array(types.int8, 2, "C")
 _ACC = _types.Array(types.int16, 3, "C")
@@ -427,7 +372,7 @@ SIG_EVAL = types.int64(_A2, _M2, types.int64, _ACC)
 
 
 @njit(SIG_REFRESH, nogil=True)
-def refresh_accumulator(
+def refresh_accumulator(                                                                             #wipes accumulator to default then loops over all the pieces, looks up weights using features index then adds em up
     pos: np.ndarray,
     ply: int,
     pov: int,
@@ -435,7 +380,6 @@ def refresh_accumulator(
     ft_weights: np.ndarray,
     ft_biases: np.ndarray,
 ) -> None:
-    """Full refresh of accumulator for side `pov` at row `ply` from piece bitboards."""
     l1_size = ft_biases.shape[0]
     ksq = lsb(pos[ply, 6 * pov + 5])
 
@@ -453,7 +397,7 @@ def refresh_accumulator(
 
 
 @njit(SIG_UPDATE, nogil=True)
-def update_accumulator(
+def update_accumulator(                                                                              #when a piece moves, it copies the old numbers, subtracts the piece that moved then adds the piece that arrived. handles rook and caputres and it calls refresh for king moving side.
     pos: np.ndarray,
     mb: np.ndarray,
     ply: int,
@@ -462,15 +406,7 @@ def update_accumulator(
     ft_weights: np.ndarray,
     ft_biases: np.ndarray,
 ) -> None:
-    """Incremental accumulator update from ply to nxt = ply + 1.
 
-    Handles:
-    - King moves & Castling: full refresh for moving king's side, incremental for opponent.
-    - Quiet moves: -from_sq, +to_sq.
-    - Standard captures: -from_sq, +to_sq, -captured_sq.
-    - En Passant: -from_sq, +to_sq, -captured at to_sq - 8 (White) / to_sq + 8 (Black).
-    - Promotions: -pawn from_sq, +promoted to_sq (-captured to_sq if capture).
-    """
     nxt = ply + 1
     l1_size = ft_biases.shape[0]
     side = pos[ply, P_SIDE]
@@ -561,7 +497,7 @@ def update_accumulator(
 
 
 @njit(SIG_FORWARD, nogil=True, fastmath=True)
-def nnue_forward(
+def nnue_forward(                                                                                        #takes the 256 numbers from accumulator then passes them through it. does dot product, puts through layer 1 and 2, then combines L1+L2 into a single score and converts to CP.
     acc: np.ndarray,
     ply: int,
     side_to_move: int,
@@ -575,7 +511,6 @@ def nnue_forward(
     out_weights: np.ndarray,
     out_biases: np.ndarray,
 ) -> int:
-    """Quantised forward pass through the selected bucket using int8 SIMD."""
     us = side_to_move
     them = 1 - us
 
@@ -642,7 +577,7 @@ def nnue_forward(
 
 
 @njit(SIG_EVAL, nogil=True)
-def evaluate_nnue(
+def evaluate_nnue(                                                                             #whenever search engine wants an eval, it calls this. It checks how many pieces are left, selects the bucket, calculates the piece-square table bonus then calls nnue_forward
     pos: np.ndarray,
     mb: np.ndarray,
     ply: int,

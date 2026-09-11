@@ -1,9 +1,5 @@
-"""Evaluation and search for the v2 numba engine, built on nbcore.
-
-All hot code is @njit(nogil=True). State lives in numpy arrays that Python allocates
-once per game and passes in, so the compiled code has no Python objects to touch and
-a Python thread can flip the stop flag while a search is running.
-"""
+#built on nbcode as the serarch and evaluation engine of the whole program
+#performance critical code is JIT (just in time) coded, compilation occurs at runtime, middle between python and C
 
 from __future__ import annotations
 
@@ -231,7 +227,7 @@ def king_dist(a: int, b: int) -> int:
 
 @njit("int64(int64[:, ::1], int8[:, ::1], int64, int16[:, :, ::1])", cache=False, nogil=True)
 def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int, acc: np.ndarray) -> int:
-    """Static evaluation from the side to move's point of view, in centipawns."""
+    #Static evaluation from the side to move's point of view, in centipawns.
     v = evaluate_nnue(pos, mb, ply, acc)
     phase = pos[ply, P_PHASE]
     if phase <= 8 and v != 0:
@@ -276,7 +272,7 @@ def evaluate(pos: np.ndarray, mb: np.ndarray, ply: int, acc: np.ndarray) -> int:
 
 @njit("int64(int64[:, ::1], int8[:, ::1], int64)", cache=False, nogil=True)
 def evaluate_pesto(pos: np.ndarray, mb: np.ndarray, ply: int) -> int:
-    """Static evaluation from the side to move's point of view, in centipawns."""
+    # Static traditional evaluation from the side to move's point of view, in centipawns based on scoring elements like pawn structure (passed, isolated, doubled), bishop pairs, rook placement, mobility, and king safety.
     mg = pos[ply, P_MG]
     eg = pos[ply, P_EG]
     phase = pos[ply, P_PHASE]
@@ -537,7 +533,7 @@ def attackers_to(pos: np.ndarray, ply: int, sq: int, occ: int, side: int) -> int
 
 
 @njit("int64(int64[:, ::1], int8[:, ::1], int64, int64)", cache=False, nogil=True)
-def see(pos: np.ndarray, mb: np.ndarray, ply: int, move: int) -> int:
+def see(pos: np.ndarray, mb: np.ndarray, ply: int, move: int) -> int: # checks if the trades occuring on a single square result in a material loss or gain
     frm = move & 63
     to = (move >> 6) & 63
     promo = (move >> 12) & 7
@@ -590,7 +586,7 @@ def see(pos: np.ndarray, mb: np.ndarray, ply: int, move: int) -> int:
 
 
 @njit("int64(int64, int64, int64, int64, int64)", cache=False, nogil=True)
-def tt_pack(move: int, score: int, static_eval: int, depth: int, flag: int) -> int:
+def tt_pack(move: int, score: int, static_eval: int, depth: int, flag: int) -> int: # Packs and stores previously evaluated positions (including the best move, score, depth, and flags) in an 8-million-entry array preventing the engine from recalculating positions it has already reached via different move orders.
     return (
         (move & 0x3FFFF)
         | ((score + 32768) << 18)
@@ -651,7 +647,7 @@ def score_from_tt(score: int, ply: int) -> int:
 
 
 @njit(SIG_SCORE_MOVES, cache=False, nogil=True)
-def score_moves(
+def score_moves( #Ranks generated moves before they are searched to improve the efficiency of alpha beta pruning. It scores moves based on Most Valuable Victim / Least Valuable Attacker, queen promotions, killer moves, and history heuristics.
     pos: np.ndarray,
     mb: np.ndarray,
     ply: int,
@@ -750,7 +746,7 @@ def score_captures(
 
 
 @njit(SIG_SCORE_QUIETS, cache=False, nogil=True)
-def score_quiets(
+def score_quiets( #for moves that don't capture or promote
     pos: np.ndarray,
     mb: np.ndarray,
     ply: int,
@@ -814,7 +810,7 @@ def pick_move(moves: np.ndarray, scores: np.ndarray, ply: int, i: int, n: int) -
 
 
 @njit(SIG_UPDATE_HISTORY, cache=False, nogil=True)
-def update_history(
+def update_history( #Learns from the search as it runs, updating tables to favor quiet moves that frequently cause cutoffs and correcting static evaluation biases based on pawn structure and material balance.
     heur: np.ndarray,
     side: int,
     moves: np.ndarray,
@@ -941,7 +937,7 @@ def update_correction(heur: np.ndarray, pos: np.ndarray, ply: int, diff: int, de
 
 
 @njit(SIG_QSEARCH, cache=False, nogil=True)
-def qsearch(
+def qsearch(  #quickly checksfor tactical instability by checking the captures and checks (if they are actually good moves)
     pos: np.ndarray,
     mb: np.ndarray,
     moves: np.ndarray,
@@ -1074,7 +1070,7 @@ def qsearch(
 
 
 @njit(SIG_NEGAMAX, cache=False, nogil=True)
-def negamax(
+def negamax( #negamax algo with alpha beta pruning (which reduces the number of brancehs to be searched, pruning when alpha(max) is bigger than beta(min) so the move of the opponent leaves you in a worse position than your move) to navigate the game tree and finds the optimal move. A transposition table is used to check a move in cache. If that move has been played before then it quickly returns the optimal move. It assumes the first move is the best and then runs through the rest checking only if they are better than the current best move. Only then does it do a full search through that branch. It also gives static evaluation given on preknown pawn positions or material balance. Also shorter nforced mates are prefered to longer ones. The search depth is also dynamically altered depending on factors like there being a transposition table. End game moves are searched at a much lower depth.
     pos: np.ndarray,
     mb: np.ndarray,
     moves: np.ndarray,
