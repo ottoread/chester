@@ -1,25 +1,4 @@
 # mypy: disable-error-code="no-untyped-call,no-untyped-def,import-untyped,call-arg"
-"""NNUE evaluation module for the AI Chessathon engine.
-
-Architecture: HalfKAv2_hm^ -> 256x2 -> 32 -> 32 -> 1 with 8 subnetwork buckets.
-Input features: 22,528 (32 horizontally folded king buckets * 11 piece types * 64 squares).
-Piece encoding: 11 piece types (0..9 non-king pieces, 10 for both kings).
-Subnetwork buckets: 8 buckets selected by `(piece_count - 1) // 4`.
-Quantization:
-- ft_bias: int16 (256,)
-- ft_weight: int16 (22528, 256)
-- psqt_weight: int32 (22528, 8)
-- 8 Buckets (0..7):
-  * l1_weight: int8 (32, 256)
-  * l1_bias: int32 (32,)
-  * l2_weight: int8 (32, 64)
-  * l2_bias: int32 (32,)
-  * out_weight: int8 (128,)
-  * out_bias: int32 (1,)
-
-All hot paths are compiled with @njit(fastmath=True, nogil=True).
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
