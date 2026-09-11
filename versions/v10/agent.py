@@ -1,17 +1,3 @@
-"""The AI Chessathon engine submission, version 2: a numba bitboard engine.
-
-Everything on the hot path is compiled with numba at import time (inside the 90 s init
-budget): bitboard move generation, copy-make, a tapered PeSTO evaluation with pawn
-structure, mobility, king safety and endgame knowledge, and a principal variation
-search with a transposition table, staged move ordering, null move, futility, late
-move reductions and a capture-only quiescence search. See nbcore.py and nbsearch.py.
-
-This file is the Python shell around it: parsing the FEN, iterative deepening with
-aspiration windows, time management, a stop-flag timer, pondering on the opponent's
-clock, a Syzygy probe at the root for 3-4 piece endings, and a final legality check
-with python-chess before any move is returned.
-"""
-
 from __future__ import annotations
 
 import os
@@ -40,8 +26,6 @@ try:
 except Exception as _exc:  # the numba engine is optional: fall back to the python engine
     print(f"numba engine unavailable, using fallback: {_exc!r}", flush=True)
 
-# The platform increment is fixed at 500 ms; local arenas at other controls set this
-# variable so time management sees the truth.
 
 
 def _env_ms(name: str, default: float) -> float:
