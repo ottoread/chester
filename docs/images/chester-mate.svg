@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="520" viewBox="0 0 1000 520" role="img" aria-labelledby="title desc">
+<title id="title">Chester: 59. Raf7 checkmate</title>
+<desc id="desc">Final position from Chester v4_6's recorded evaluation game 3 on 8 September 2026. White rooks on f7 and g7, bishop d5, king d2, pawns f4 and h6. Black king f8, rook e8, pawns b5 and h7. Black is checkmated.</desc>
+<defs>
+  <g id="p"><circle cx="24" cy="14" r="6"/><path d="M20 21 L17 33 H31 L28 21 Z"/><path d="M14 35 H34 V39 H14 Z"/></g>
+  <g id="r"><path d="M12 9 H18 V15 H22 V9 H26 V15 H30 V9 H36 V21 L31 25 V33 H17 V25 L12 21 Z"/><path d="M13 35 H35 V39 H13 Z"/></g>
+  <g id="k"><path d="M24 5 V15 M19 10 H29" fill="none" stroke-width="3"/><path d="M15 19 Q24 12 33 19 L29 33 H19 Z"/><path d="M13 35 H35 V39 H13 Z"/></g>
+  <g id="b"><path d="M24 7 Q8 24 20 29 H28 Q40 24 24 7 Z"/><path d="M19 29 L16 34 H32 L29 29 Z"/><path d="M13 36 H35 V40 H13 Z"/><path d="M25 13 L20 22" fill="none" stroke-width="2"/></g>
+</defs>
+<rect width="1000" height="520" rx="20" fill="#141d27"/>
+<circle cx="56" cy="62" r="5" fill="#b8d998"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="73" y="67" fill="#b8d998" font-size="13" font-weight="700" letter-spacing="2">FROM THE GAME ARCHIVE</text>
+<text x="48" y="150" fill="#f5f0e6" font-size="66" font-weight="700" letter-spacing="-2">Chester</text>
+<text x="50" y="192" fill="#bac4cd" font-size="21">Search. Evaluate. Choose a move.</text>
+<path d="M50 229 H440" stroke="#34414c"/>
+<text x="50" y="290" fill="#b8d998" font-size="48" font-weight="700">59. Raf7#</text>
+<text x="50" y="330" fill="#f5f0e6" font-size="20">Two rooks. One trapped king.</text>
+<text x="50" y="368" fill="#bac4cd" font-size="16">Chester v4_6 · Local evaluation · Game 3</text>
+<text x="50" y="395" fill="#bac4cd" font-size="16">8 September 2026</text>
+<rect x="50" y="444" width="110" height="30" rx="15" fill="#25372f"/>
+<text x="105" y="464" text-anchor="middle" fill="#cce2b6" font-size="12" font-weight="700">CHECKMATE</text>
+<text x="176" y="464" fill="#8c9ba8" font-size="12">Position reconstructed from the saved PGN</text>
+
+<rect x="536" y="54" width="48" height="48" fill="#e9e4d9"/>
+<rect x="584" y="54" width="48" height="48" fill="#6e8778"/>
+<rect x="632" y="54" width="48" height="48" fill="#e9e4d9"/>
+<rect x="680" y="54" width="48" height="48" fill="#6e8778"/>
+<rect x="728" y="54" width="48" height="48" fill="#e9e4d9"/>
+<rect x="776" y="54" width="48" height="48" fill="#cf897a"/>
+<rect x="824" y="54" width="48" height="48" fill="#e9e4d9"/>
+<rect x="872" y="54" width="48" height="48" fill="#6e8778"/>
+<rect x="536" y="102" width="48" height="48" fill="#b8cf8a"/>
+<rect x="584" y="102" width="48" height="48" fill="#e9e4d9"/>
+<rect x="632" y="102" width="48" height="48" fill="#6e8778"/>
+<rect x="680" y="102" width="48" height="48" fill="#e9e4d9"/>
+<rect x="728" y="102" width="48" height="48" fill="#6e8778"/>
+<rect x="776" y="102" width="48" height="48" fill="#b8cf8a"/>
+<rect x="824" y="102" width="48" height="48" fill="#6e8778"/>
+<rect x="872" y="102" width="48" height="48" fill="#e9e4d9"/>
+<rect x="536" y="150" width="48" height="48" fill="#e9e4d9"/>
+<rect x="584" y="150" width="48" height="48" fill="#6e8778"/>
+<rect x="632" y="150" width="48" height="48" fill="#e9e4d9"/>
+<rect x="680" y="150" width="48" height="48" fill="#6e8778"/>
+<rect x="728" y="150" width="48" height="48" fill="#e9e4d9"/>
+<rect x="776" y="150" width="48" height="48" fill="#6e8778"/>
+<rect x="824" y="150" width="48" height="48" fill="#e9e4d9"/>
+<rect x="872" y="150" width="48" height="48" fill="#6e8778"/>
+<rect x="536" y="198" width="48" height="48" fill="#6e8778"/>
+<rect x="584" y="198" width="48" height="48" fill="#e9e4d9"/>
+<rect x="632" y="198" width="48" height="48" fill="#6e8778"/>
+<rect x="680" y="198" width="48" height="48" fill="#e9e4d9"/>
+<rect x="728" y="198" width="48" height="48" fill="#6e8778"/>
+<rect x="776" y="198" width="48" height="48" fill="#e9e4d9"/>
+<rect x="824" y="198" width="48" height="48" fill="#6e8778"/>
+<rect x="872" y="198" width="48" height="48" fill="#e9e4d9"/>
+<rect x="536" y="246" width="48" height="48" fill="#e9e4d9"/>
+<rect x="584" y="246" width="48" height="48" fill="#6e8778"/>
+<rect x="632" y="246" width="48" height="48" fill="#e9e4d9"/>
+<rect x="680" y="246" width="48" height="48" fill="#6e8778"/>
+<rect x="728" y="246" width="48" height="48" fill="#e9e4d9"/>
+<rect x="776" y="246" width="48" height="48" fill="#6e8778"/>
+<rect x="824" y="246" width="48" height="48" fill="#e9e4d9"/>
+<rect x="872" y="246" width="48" height="48" fill="#6e8778"/>
+<rect x="536" y="294" width="48" height="48" fill="#6e8778"/>
+<rect x="584" y="294" width="48" height="48" fill="#e9e4d9"/>
+<rect x="632" y="294" width="48" height="48" fill="#6e8778"/>
+<rect x="680" y="294" width="48" height="48" fill="#e9e4d9"/>
+<rect x="728" y="294" width="48" height="48" fill="#6e8778"/>
+<rect x="776" y="294" width="48" height="48" fill="#e9e4d9"/>
+<rect x="824" y="294" width="48" height="48" fill="#6e8778"/>
+<rect x="872" y="294" width="48" height="48" fill="#e9e4d9"/>
+<rect x="536" y="342" width="48" height="48" fill="#e9e4d9"/>
+<rect x="584" y="342" width="48" height="48" fill="#6e8778"/>
+<rect x="632" y="342" width="48" height="48" fill="#e9e4d9"/>
+<rect x="680" y="342" width="48" height="48" fill="#6e8778"/>
+<rect x="728" y="342" width="48" height="48" fill="#e9e4d9"/>
+<rect x="776" y="342" width="48" height="48" fill="#6e8778"/>
+<rect x="824" y="342" width="48" height="48" fill="#e9e4d9"/>
+<rect x="872" y="342" width="48" height="48" fill="#6e8778"/>
+<rect x="536" y="390" width="48" height="48" fill="#6e8778"/>
+<rect x="584" y="390" width="48" height="48" fill="#e9e4d9"/>
+<rect x="632" y="390" width="48" height="48" fill="#6e8778"/>
+<rect x="680" y="390" width="48" height="48" fill="#e9e4d9"/>
+<rect x="728" y="390" width="48" height="48" fill="#6e8778"/>
+<rect x="776" y="390" width="48" height="48" fill="#e9e4d9"/>
+<rect x="824" y="390" width="48" height="48" fill="#6e8778"/>
+<rect x="872" y="390" width="48" height="48" fill="#e9e4d9"/>
+<use href="#k" transform="translate(776 54)" fill="#23312c" stroke="#f0eade" stroke-width="1.7" stroke-linejoin="round"/>
+<use href="#r" transform="translate(728 54)" fill="#23312c" stroke="#f0eade" stroke-width="1.7" stroke-linejoin="round"/>
+<use href="#p" transform="translate(872 102)" fill="#23312c" stroke="#f0eade" stroke-width="1.7" stroke-linejoin="round"/>
+<use href="#r" transform="translate(824 102)" fill="#fff9ee" stroke="#23312c" stroke-width="1.7" stroke-linejoin="round"/>
+<use href="#r" transform="translate(776 102)" fill="#fff9ee" stroke="#23312c" stroke-width="1.7" stroke-linejoin="round"/>
+<use href="#p" transform="translate(872 150)" fill="#fff9ee" stroke="#23312c" stroke-width="1.7" stroke-linejoin="round"/>
+<use href="#b" transform="translate(680 198)" fill="#fff9ee" stroke="#23312c" stroke-width="1.7" stroke-linejoin="round"/>
+<use href="#p" transform="translate(584 198)" fill="#23312c" stroke="#f0eade" stroke-width="1.7" stroke-linejoin="round"/>
+<use href="#p" transform="translate(776 246)" fill="#fff9ee" stroke="#23312c" stroke-width="1.7" stroke-linejoin="round"/>
+<use href="#k" transform="translate(680 342)" fill="#fff9ee" stroke="#23312c" stroke-width="1.7" stroke-linejoin="round"/>
+<text x="560" y="461" text-anchor="middle" fill="#9eacb8" font-size="13">a</text>
+<text x="522" y="83" text-anchor="middle" fill="#9eacb8" font-size="13">8</text>
+<text x="608" y="461" text-anchor="middle" fill="#9eacb8" font-size="13">b</text>
+<text x="522" y="131" text-anchor="middle" fill="#9eacb8" font-size="13">7</text>
+<text x="656" y="461" text-anchor="middle" fill="#9eacb8" font-size="13">c</text>
+<text x="522" y="179" text-anchor="middle" fill="#9eacb8" font-size="13">6</text>
+<text x="704" y="461" text-anchor="middle" fill="#9eacb8" font-size="13">d</text>
+<text x="522" y="227" text-anchor="middle" fill="#9eacb8" font-size="13">5</text>
+<text x="752" y="461" text-anchor="middle" fill="#9eacb8" font-size="13">e</text>
+<text x="522" y="275" text-anchor="middle" fill="#9eacb8" font-size="13">4</text>
+<text x="800" y="461" text-anchor="middle" fill="#9eacb8" font-size="13">f</text>
+<text x="522" y="323" text-anchor="middle" fill="#9eacb8" font-size="13">3</text>
+<text x="848" y="461" text-anchor="middle" fill="#9eacb8" font-size="13">g</text>
+<text x="522" y="371" text-anchor="middle" fill="#9eacb8" font-size="13">2</text>
+<text x="896" y="461" text-anchor="middle" fill="#9eacb8" font-size="13">h</text>
+<text x="522" y="419" text-anchor="middle" fill="#9eacb8" font-size="13">1</text>
+</g></svg>
